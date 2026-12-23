@@ -10,7 +10,7 @@ while you try it. [What each version changed](pkg/changelog).
 ## Install
 
 For 64-bit Intel and AMD PCs with Debian 13 or later, or Ubuntu 24.04 or later.
-**[Download the package](https://github.com/Wolf-G88/Den-Penthouse-Room/releases/latest/download/den-penthouse-room_amd64.deb)**
+**[Download the package](https://github.com/Wolf-G88/Den-Penthouse-Room/raw/download/den-penthouse-room_amd64.deb)**
 (about 1 MB), then, in the folder it was saved to:
 
     sudo apt install ./den-penthouse-room_amd64.deb
