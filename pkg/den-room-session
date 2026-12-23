@@ -21,6 +21,9 @@ mkdir -p "$dir" 2>/dev/null && log=$dir/log || log=/dev/null
 [ ! -f "$log" ] || mv -f "$log" "$log.old"
 cd "$HOME" 2>/dev/null || cd /
 
+den-room-levels restore >>"$log" 2>&1 </dev/null &
+levels=$!
+
 fails=0
 safe=
 while :; do
@@ -37,6 +40,8 @@ while :; do
     [ $fails -lt 5 ] || break
     sleep 0.3
 done
+kill $levels 2>/dev/null
+den-room-levels save >>"$log" 2>&1
 if command -v systemctl >/dev/null; then
     systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE DEN_ROOM_SOCKET 2>/dev/null
     # These hold on to the screen that just went away.

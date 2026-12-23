@@ -50,8 +50,8 @@ pub fn go(i: usize) void {
         0 => room.send("do lock", .{}),
         1 => run.spawn("systemctl suspend"),
         2 => room.send("do logout", .{}),
-        3 => run.spawn("systemctl reboot"),
-        else => run.spawn("systemctl poweroff"),
+        3 => run.spawn("den-room-levels save; systemctl reboot"),
+        else => run.spawn("den-room-levels save; systemctl poweroff"),
     }
 }
 fn key(s: *wl.Surf, k: wl.Key) void {

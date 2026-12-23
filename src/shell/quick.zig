@@ -47,8 +47,14 @@ var scroll: usize = 0;
 
 /// Sound level at the start, so the panel's icon is right.
 pub fn init() void {
-    readSound(false);
+    again(0);
     readLink();
+}
+/// den-room-levels puts levels back in the first minute after login, so the
+/// ones known here are read again until then.
+fn again(n: usize) void {
+    readSound(false);
+    if (n < 12) run.after(6000, again, n + 1);
 }
 const get_sound =
     \\export LC_ALL=C

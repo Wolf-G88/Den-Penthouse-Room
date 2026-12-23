@@ -1,0 +1,68 @@
+#!/bin/sh
+# Keeps the levels of speakers and microphones from one login to the next.
+# The login screen runs a sound system of its own, which can leave speakers at
+# 40% and microphones at 100% behind, and those then win over your own.
+#   den-room-levels save      at log out, restart and shut down
+#   den-room-levels restore   once after login, for one minute at most
+command -v pactl >/dev/null && command -v awk >/dev/null || exit 0
+export LC_ALL=C
+dir=${XDG_STATE_HOME:-$HOME/.local/state}/den-room
+file=$dir/levels
+
+# One line for each device: kind, name, muted, level of each channel
+now() {
+    for kind in sink source; do
+        timeout 3 pactl list "${kind}s" 2>/dev/null | awk -v kind=$kind '
+            $1 == "Name:" { name = $2 }
+            $1 == "Mute:" { mute = $2 == "yes" }
+            $1 == "Volume:" && name ~ /^(alsa|bluez)_/ && name !~ /\.monitor$/ {
+                line = kind " " name " " mute
+                for (i = 2; i < NF; i++) if ($i ~ /^[0-9]+$/ && $(i + 1) == "/") line = line " " $i
+                print line
+            }'
+    done
+}
+
+case $1 in
+save)
+    mkdir -p "$dir" && now >"$file.new" || exit 0
+    if [ -s "$file.new" ]; then mv -f "$file.new" "$file"; else rm -f "$file.new"; fi
+    ;;
+restore)
+    [ -s "$file" ] || exit 0
+    # Used once: after a stop that could not save, old levels are not wanted.
+    mv -f "$file" "$file.used"
+    tick=0
+    seen=
+    while [ $tick -lt 30 ]; do
+        list=$(now)
+        while read -r kind name mute levels; do
+            is=$(printf '%s\n' "$list" | awk -v k="$kind" -v n="$name" '$1 == k && $2 == n { $1 = $2 = ""; sub(/^ +/, ""); print; exit }')
+            [ -n "$is" ] || continue
+            want="$mute $levels"
+            # What it was when it first showed up, and when that was
+            was=$(printf '%s' "$seen" | awk -F'|' -v n="$kind $name" '$1 == n { print $2 "|" $3; exit }')
+            if [ -z "$was" ]; then
+                was="$tick|$is"
+                seen="$seen$kind $name|$was
+"
+            fi
+            [ $((tick - ${was%%|*})) -le 5 ] && [ "$is" != "$want" ] || continue
+            # Any other level was chosen by hand in the meantime: leave it.
+            if [ "$is" != "${was#*|}" ]; then
+                case "$kind ${is#* }" in
+                "sink 26214" | "sink 26214 26214" | "source 65536" | "source 65536 65536") ;;
+                *) continue ;;
+                esac
+            fi
+            echo "sound: $name was at $is, back to $want"
+            # shellcheck disable=SC2086
+            timeout 3 pactl "set-$kind-volume" "$name" $levels
+            timeout 3 pactl "set-$kind-mute" "$name" "$mute"
+        done <"$file.used"
+        tick=$((tick + 1))
+        sleep 2
+    done
+    ;;
+esac
+exit 0

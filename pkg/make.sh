@@ -9,7 +9,7 @@ rm -rf dist; mkdir -p dist
 d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
 r=$d/deb; chmod 755 "$d"
 for f in den-room den-room-shell; do install -Dm 755 "zig-out/bin/$f" "$r/usr/bin/$f"; done
-for f in den-room-session den-room-login; do install -Dm 755 "pkg/$f" "$r/usr/bin/$f"; done
+for f in den-room-session den-room-login den-room-levels; do install -Dm 755 "pkg/$f" "$r/usr/bin/$f"; done
 install -Dm 644 pkg/denroom.desktop "$r/usr/share/wayland-sessions/denroom.desktop"
 install -Dm 644 pkg/den-room-settings.desktop "$r/usr/share/applications/den-room-settings.desktop"
 install -Dm 644 pkg/denroom-mimeapps.list "$r/usr/share/applications/denroom-mimeapps.list"
