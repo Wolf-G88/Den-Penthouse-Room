@@ -38,12 +38,37 @@ pub fn ask() void {
     if (S.locked) return;
     const cmd = S.cfg.s.apps_lock;
     const first = cmd[0 .. std.mem.indexOfScalar(u8, cmd, ' ') orelse cmd.len];
-    var b: [600]u8 = undefined;
-    S.spawn(std.fmt.bufPrint(&b, "command -v {s} >/dev/null && exec {s}; exec notify-send 'The screen was not locked' 'No lock program is installed. Install swaylock.'", .{ first, cmd }) catch return);
+    var b: [4000]u8 = undefined;
+    var w: [3000]u8 = undefined;
+    S.spawn(std.fmt.bufPrint(&b, "command -v {s} >/dev/null && {{ {s} }}; exec notify-send 'The screen was not locked' 'No lock program is installed. Install swaylock.'", .{ first, worded(&w) }) catch return);
+}
+/// The lock command. The one Room comes with also shows its ring all the time
+/// and what to do below it. Without that picture it locks all the same.
+fn worded(b: []u8) []const u8 {
+    const cmd = S.cfg.s.apps_lock;
+    var w = std.Io.Writer.fixed(b);
+    if (std.mem.eql(u8, cmd, (@TypeOf(S.cfg.s){}).apps_lock)) put(&w) catch {
+        w = .fixed(b);
+    };
+    w.print("exec {s}", .{cmd}) catch return cmd;
+    if (w.end > cmd.len + 5) w.writeAll(" --indicator-idle-visible -s center $i") catch return cmd;
+    w.writeAll(";") catch return cmd;
+    return w.buffered();
+}
+fn put(w: *std.Io.Writer) !void {
+    try w.writeAll("i=;");
+    for (S.outputs.items) |o| {
+        const n = std.mem.span(o.out.*.name);
+        for (n) |x| if (!std.ascii.isAlphanumeric(x) and x != '-' and x != '_') return error.Name;
+        const k: i32 = @intFromFloat(@ceil(o.out.*.scale));
+        try w.print(" f=$XDG_RUNTIME_DIR/den-room-lock-{d}.png; timeout 1 {s} lock-words \"$f\" {d} && i=\"$i -i {s}:$f\";", .{ k, std.posix.getenv("DEN_ROOM_SHELL") orelse "den-room-shell", k, n });
+    }
+    try w.writeAll(" ");
 }
 fn retry(_: ?*anyopaque) callconv(.c) c_int {
     if (S.locked and cur == null) {
-        S.spawn(S.cfg.s.apps_lock);
+        var w: [3000]u8 = undefined;
+        S.spawn(worded(&w));
         _ = c.wl_event_source_timer_update(again, 3000);
     }
     return 0;

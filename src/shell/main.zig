@@ -253,6 +253,12 @@ fn has(w: []const u8) bool {
 
 pub fn main() !u8 {
     const args = try std.process.argsAlloc(gpa);
+    if (args.len == 4 and std.mem.eql(u8, args[1], "lock-words")) {
+        look.load();
+        try text.init(look.cfg.s.font);
+        try @import("words.zig").write(args[2], std.math.clamp(std.fmt.parseInt(i32, args[3], 10) catch 1, 1, 4));
+        return 0;
+    }
     var page: []const u8 = "";
     for (args[1..]) |a| {
         if (std.mem.eql(u8, a, "--safe")) conf.safe_mode = true else if (std.mem.eql(u8, a, "settings")) settings_only = true else page = a;
