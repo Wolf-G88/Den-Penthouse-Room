@@ -1,3 +1,13 @@
+den-penthouse-room (0.1.6) unstable; urgency=low
+
+  * Task Manager in the panel's right-click menu, and on Ctrl+Shift+Esc and
+    Ctrl+Alt+Esc in every program. Opens Den Task Manager, or the one named
+    in Settings, Programs.
+  * Login without a password also handles an older setting in /etc/sddm.conf,
+    asks for a password only when one is needed, and says when it is done.
+
+ -- Wolf Tech <Wolf-G88@users.noreply.github.com>  Wed, 23 Dec 2026 04:30:00 +0000
+
 den-penthouse-room (0.1.5) unstable; urgency=low
 
   * A maximize and restore button on every title bar.

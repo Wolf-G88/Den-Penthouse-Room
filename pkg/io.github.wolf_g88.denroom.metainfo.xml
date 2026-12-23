@@ -38,6 +38,11 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.6" date="2026-12-23">
+      <description>
+        <p>Right-click the panel or press Ctrl+Shift+Esc for the task manager. Login without a password also works where another desktop had set it up before.</p>
+      </description>
+    </release>
     <release version="0.1.5" date="2026-12-23">
       <description>
         <p>Windows have a maximize and restore button, full size windows can always be made smaller, and holding a file over a panel button brings that window to the front to drop it on.</p>

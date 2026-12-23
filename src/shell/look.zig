@@ -115,7 +115,7 @@ pub fn level(v: f32) u32 {
     return if (v > 0.85) th.alert_shine else th.accent;
 }
 
-pub const Sign = enum { speaker, mute, wifi, wired, nonet, bluetooth, clipboard, bell, battery, power, moon, gear, terminal, globe, camera, paw, lock, restart, logout, sleep, mic, screen };
+pub const Sign = enum { speaker, mute, wifi, wired, nonet, bluetooth, clipboard, bell, battery, power, moon, gear, terminal, globe, camera, paw, lock, restart, logout, sleep, mic, screen, pulse };
 /// Signs the file manager has no icon for, on the same 24 by 24 grid.
 pub fn sign(p: *Paint, s: Sign, x: i32, y: i32, size: i32, col: u32) void {
     const k = @as(f32, @floatFromInt(size)) / 24;
@@ -206,6 +206,7 @@ pub fn sign(p: *Paint, s: Sign, x: i32, y: i32, size: i32, col: u32) void {
             disc(p, ox + 15 * k, oy + 18 * k, 2.8 * k, col);
             for ([_][2]f32{ .{ 4.4, 11.2 }, .{ 9, 6.4 }, .{ 15, 6.4 }, .{ 19.6, 11.2 } }) |t| p.line(ox + t[0] * k, oy + (t[1] - 1) * k, ox + t[0] * k, oy + (t[1] + 1) * k, 4.2 * k, col);
         },
+        .pulse => L.go(p, ox, oy, k, &.{ .{ 2.5, 12, 7, 12 }, .{ 7, 12, 10, 4.5 }, .{ 10, 4.5, 14, 19.5 }, .{ 14, 19.5, 17, 12 }, .{ 17, 12, 21.5, 12 } }, col),
         .lock => {
             L.go(p, ox, oy, k, &.{ .{ 5, 11, 19, 11 }, .{ 19, 11, 19, 21 }, .{ 19, 21, 5, 21 }, .{ 5, 21, 5, 11 }, .{ 12, 15, 12, 17.5 }, .{ 7.5, 11, 7.5, 8 }, .{ 16.5, 11, 16.5, 8 } }, col);
             arc(p, ox + 12 * k, oy + 8 * k, 4.5 * k, 180, 360, lw, col);

@@ -580,6 +580,7 @@ const pages = struct {
         field("File manager", "apps.files", s.apps_files, "penthouse", setField);
         field("Terminal", "apps.terminal", s.apps_terminal, "The first one installed", setField);
         field("Browser", "apps.browser", s.apps_browser, "The system's own choice", setField);
+        field("Task manager", "apps.tasks", s.apps_tasks, "den-task-manager", setField);
         field("Lock screen", "apps.lock", s.apps_lock, "", setField);
         toggle("Programs made for X11", "apps.xwayland", s.apps_xwayland);
         note("Den Penthouse needs that switched on. It takes effect at the next login, and costs nothing until such a program is opened.");

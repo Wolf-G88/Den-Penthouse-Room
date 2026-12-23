@@ -863,6 +863,8 @@ fn ownMenu(s: *Surf, x: i32, on: ?usize) void {
         for (where_names, 0..) |n, k| pop.add(.{ .label = n, .ticked = whereIs(parts[i][0]) == @as(Where, @enumFromInt(k)), .go = moveTo, .arg = i * 3 + k });
         pop.add(.{ .label = "", .line = true });
     }
+    pop.add(.{ .label = "Task Manager", .sign = .pulse, .go = openTasks });
+    pop.add(.{ .label = "", .line = true });
     pop.add(.{ .label = "Panel settings", .sign = .gear, .go = openSettings, .arg = 1 });
     pop.add(.{ .label = if (top()) "Move panel to the bottom" else "Move panel to the top", .sign = .screen, .go = flip });
     pop.add(.{ .label = "", .line = true });
@@ -878,6 +880,9 @@ pub fn openSettings(page: usize) void {
         4 => "screens",
         else => "",
     });
+}
+fn openTasks(_: usize) void {
+    room.send("do tasks", .{});
 }
 fn flip(_: usize) void {
     main.save("panel.side", if (top()) "bottom" else "top");

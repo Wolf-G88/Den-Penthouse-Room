@@ -82,6 +82,7 @@ pub const Settings = struct {
     apps_files: []const u8 = "penthouse",
     apps_terminal: []const u8 = "",
     apps_browser: []const u8 = "",
+    apps_tasks: []const u8 = "den-task-manager",
     apps_lock: []const u8 = "swaylock -f -c 1a2230",
     apps_xwayland: bool = true,
 };

@@ -72,7 +72,7 @@ pub fn tryRun(line: []const u8) bool {
         S.spawn(cmd);
         return true;
     }
-    const act = std.meta.stringToEnum(enum { files, terminal, close, minimize, maximize, fullscreen, snap, desktop, send, overview, @"switch", @"switch-back", @"show-desktop", night, @"screens-off", lock, @"restart-shell", reload, logout, @"focus-next", menu, settings, screenshot, clipboard, volume, microphone, brightness, media, power, @"window-menu", @"resize-widget" }, verb) orelse return false;
+    const act = std.meta.stringToEnum(enum { files, terminal, tasks, close, minimize, maximize, fullscreen, snap, desktop, send, overview, @"switch", @"switch-back", @"show-desktop", night, @"screens-off", lock, @"restart-shell", reload, logout, @"focus-next", menu, settings, screenshot, clipboard, volume, microphone, brightness, media, power, @"window-menu", @"resize-widget" }, verb) orelse return false;
     if (overview.active()) switch (act) {
         .overview, .@"switch", .@"switch-back" => {},
         else => overview.close(),
@@ -87,6 +87,17 @@ pub fn tryRun(line: []const u8) bool {
             S.spawn(std.fmt.bufPrint(&buf, "command -v {s} >/dev/null || exec xdg-open \"$HOME\"; exec {s}", .{ name, cmd }) catch cmd);
         },
         .terminal => S.spawn(terminal()),
+        .tasks => {
+            var buf: [1024]u8 = undefined;
+            const cmd = S.cfg.s.apps_tasks;
+            const name = cmd[0 .. std.mem.indexOfScalar(u8, cmd, ' ') orelse cmd.len];
+            // One is enough: the open one comes to the front.
+            for (S.views.items) |v| if (eql(u8, v.appId(), std.fs.path.basename(name))) {
+                view.focus(v, true);
+                return true;
+            };
+            S.spawn(std.fmt.bufPrint(&buf, "command -v {s} >/dev/null && exec {s}; for t in plasma-systemmonitor gnome-system-monitor mate-system-monitor xfce4-taskmanager; do command -v $t >/dev/null && exec $t; done; exec gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.Notify 'Den Penthouse Room' 'uint32 0' '' 'No task manager is installed' 'Den Task Manager is the one used here. Another can be chosen in Settings, Programs.' '@as []' '@a{{sv}} {{}}' 'int32 8000'", .{ name, cmd }) catch cmd);
+        },
         .close => if (f) |v| v.close(),
         .minimize => if (f) |v| v.setMinimized(true),
         .maximize => if (f) |v| v.toggleMax(),

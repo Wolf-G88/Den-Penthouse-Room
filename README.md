@@ -31,6 +31,7 @@ and opens with Meta+E.
 | Meta+arrows | Snap |
 | Print, Shift+Print | Screenshot, of an area |
 | Meta+V | Clipboard history |
+| Ctrl+Shift+Esc, Ctrl+Alt+Esc | Task manager |
 | Meta+L, Ctrl+Alt+Delete | Lock, power |
 | Ctrl+Alt+Backspace | Restart the shell. No window closes. |
 
@@ -50,6 +51,10 @@ Programs made for Wayland and for X11 run side by side, each in its own way.
 Files and text can be copied and dragged from one kind to the other. While you
 drag something, hold it over a button on the panel and that window comes to the
 front, so you can drop it there.
+
+Right-click an empty spot of the panel for the task manager. It opens
+[Den Task Manager](https://github.com/Wolf-G88/Den-Task-Manager); Settings,
+Programs can name another.
 
 Title bars have three buttons: minimize, maximize or restore, and close. A
 double click on a title bar does the same as the middle one.
