@@ -1,3 +1,11 @@
+den-penthouse-room (0.1.1) unstable; urgency=low
+
+  * Full HD laptops are no longer drawn at 150%.
+  * Better automatic size for 4K monitors and televisions.
+  * A VRChat print used as wallpaper fills the screen without its white frame.
+
+ -- Tony G <Wolf-G88@users.noreply.github.com>  Wed, 23 Dec 2026 02:00:00 +0000
+
 den-penthouse-room (0.1.0) unstable; urgency=low
 
   * First version.

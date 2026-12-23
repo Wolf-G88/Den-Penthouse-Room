@@ -108,8 +108,10 @@ pub fn wallpaper(cv: *gfx.Canvas, name: []const u8, mode: conf.Fill) bool {
     defer ph_free(px);
     const W: f32 = @floatFromInt(cv.w);
     const H: f32 = @floatFromInt(cv.h);
-    const fw: f32 = @floatFromInt(iw);
-    const fh: f32 = @floatFromInt(ih);
+    // A picture that is meant to fill the screen does so without its paper frame.
+    const in: Inner = if (mode == .fill) photo(px, iw, ih) else .{ .x = 0, .y = 0, .w = iw, .h = ih };
+    const fw: f32 = @floatFromInt(in.w);
+    const fh: f32 = @floatFromInt(in.h);
     // Picture pixels per screen pixel.
     const k: f32 = switch (mode) {
         .fill => @min(fw / W, fh / H),
@@ -132,10 +134,37 @@ pub fn wallpaper(cv: *gfx.Canvas, name: []const u8, mode: conf.Fill) bool {
                 d.* = look.th.scene_bottom;
                 continue;
             }
-            d.* = sample(px, iw, ih, sx, sy, k);
+            d.* = sample(px, iw, ih, sx + @as(f32, @floatFromInt(in.x)), sy + @as(f32, @floatFromInt(in.y)), k);
         }
     }
     return true;
+}
+const Inner = struct { x: i32, y: i32, w: i32, h: i32 };
+/// VRChat saves its prints as a full HD photo on a white sheet of 2048x1440,
+/// with room for a note below. This is where the photo is.
+fn photo(px: [*]const u8, w: i32, h: i32) Inner {
+    const whole: Inner = .{ .x = 0, .y = 0, .w = w, .h = h };
+    if (w != 2048 or h != 1440) return whole;
+    const all = struct {
+        fn white(p: [*]const u8, x: i32, y: i32) bool {
+            const q = p[@as(usize, @intCast(y * 2048 + x)) * 4 ..];
+            return q[0] > 240 and q[1] > 240 and q[2] > 240;
+        }
+    };
+    var i: i32 = 0;
+    while (i < 2048) : (i += 16) if (!all.white(px, i, 30)) return whole;
+    i = 0;
+    while (i < 1440) : (i += 16) if (!all.white(px, 30, i) or !all.white(px, 2017, i)) return whole;
+    return .{ .x = 64, .y = 69, .w = 1920, .h = 1080 };
+}
+test photo {
+    const a = std.testing.allocator;
+    const px = try a.alloc(u8, 2048 * 1440 * 4);
+    defer a.free(px);
+    @memset(px, 255);
+    try std.testing.expectEqual(@as(i32, 1920), photo(px.ptr, 2048, 1440).w);
+    px[(30 * 2048 + 160) * 4] = 0;
+    try std.testing.expectEqual(@as(i32, 2048), photo(px.ptr, 2048, 1440).w);
 }
 fn sample(px: [*]const u8, w: i32, h: i32, x: f32, y: f32, k: f32) u32 {
     var s: [3]f32 = .{ 0, 0, 0 };

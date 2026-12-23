@@ -140,11 +140,15 @@ fn guessScale(dots: i32, mm: i32) f32 {
     const dpi = @as(f32, @floatFromInt(dots)) * 25.4 / @as(f32, @floatFromInt(mm));
     if (dpi > 500) return 1;
     if (mm > 900) return if (dots >= 3840) 1.5 else 1;
+    // Full HD has no dots to spare: a 15 inch laptop is best left alone.
+    if (dots <= 1920) return if (dpi >= 150) 1.25 else 1;
     return if (dpi >= 190) 2 else if (dpi >= 150) 1.5 else if (dpi >= 125) 1.25 else 1;
 }
 test guessScale {
     const eq = std.testing.expectEqual;
     try eq(@as(f32, 1), guessScale(1920, 527)); // 24 inch full HD
+    try eq(@as(f32, 1), guessScale(1920, 344)); // 15.6 inch full HD laptop
+    try eq(@as(f32, 1.25), guessScale(1920, 294)); // 13.3 inch full HD laptop
     try eq(@as(f32, 1), guessScale(2560, 597)); // 27 inch 1440p
     try eq(@as(f32, 1.5), guessScale(3840, 597)); // 27 inch 4K
     try eq(@as(f32, 1.25), guessScale(3840, 697)); // 32 inch 4K
