@@ -516,6 +516,15 @@ fn at(x: f64, y: f64) Hit {
         const b = c.wlr_scene_buffer_from_node(n);
         if (@as(?*c.wlr_scene_surface, @ptrCast(c.wlr_scene_surface_try_from_buffer(b)))) |s| h.surface = s.surface;
     }
+    // The line around a window is as good a grip as the space outside it.
+    if (h.owner) |o| if (o.* == .view and o.view.isLine(n)) {
+        var ex: c_int = 0;
+        var ey: c_int = 0;
+        _ = c.wlr_scene_node_coords(&o.view.edge.node, &ex, &ey);
+        h.node = &o.view.edge.node;
+        h.x = x - @as(f64, @floatFromInt(ex));
+        h.y = y - @as(f64, @floatFromInt(ey));
+    };
     return h;
 }
 /// Which edges of the frame a spot in the grab area is on.
@@ -549,6 +558,13 @@ fn setShape(name: [:0]const u8) void {
     if (std.mem.eql(u8, shape, name)) return;
     shape = name;
     c.wlr_cursor_set_xcursor(S.cursor, S.xcursor, name);
+}
+/// The pointer's size or theme changed.
+pub fn newCursor() void {
+    shape = "";
+    c.wlr_cursor_set_xcursor(S.cursor, S.xcursor, "default");
+    x11Cursor();
+    refreshPointer();
 }
 pub fn x11Cursor() void {
     const x = S.xwayland orelse return;

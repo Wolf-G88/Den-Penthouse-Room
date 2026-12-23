@@ -234,7 +234,7 @@ fn thumb(t: *c.wlr_scene_tree, v: *View, all: S.Box, k: f32, cell: gfx.Rect) voi
 fn switcher(o: anytype, r: *c.wlr_scene_tree) void {
     const n: i32 = @intCast(order.items.len);
     const gap = 16;
-    const tw: i32 = @min(240, @divTrunc(o.full.width - 80, 3));
+    const tw: i32 = @min(@divTrunc(240 * S.cfg.s.switcher_size, 100), @divTrunc(o.full.width - 80, 3));
     const th: i32 = @divTrunc(tw * 5, 8);
     const lab = S.cfg.s.font_size + 12;
     const cols = @min(n, @max(1, @divTrunc(o.full.width - 120, tw + gap)));

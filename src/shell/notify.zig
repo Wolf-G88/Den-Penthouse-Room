@@ -211,7 +211,7 @@ fn restack() void {
         i -= 1;
         const s = list.items[i].surf orelse continue;
         s.move(if (panel.top()) .{ y, 12, 0, 0 } else .{ 0, 12, y, 0 });
-        y += s.o.h + 10;
+        y += wl.times(s.o.h, s.o.zoom) + 10;
     }
 }
 fn expire(id: usize) void {

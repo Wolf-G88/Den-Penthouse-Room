@@ -8,27 +8,50 @@ pub const max_desktops = 12;
 pub const Night = enum { off, on, auto };
 pub const Fill = enum { fill, fit, center, tile };
 pub const Side = enum { bottom, top };
+/// One button per program (with its name or not), or one per window.
+pub const Buttons = enum { icons, names, separate };
+pub const Align = enum { left, center };
 
 /// Names map to the file by turning `_` into `.` once: `panel_size` is `panel.size`.
 pub const Settings = struct {
     theme: []const u8 = "wolf",
     font: []const u8 = "",
-    font_size: i32 = 14,
+    font_size: i32 = 13,
     icons: []const u8 = "",
     wallpaper: []const u8 = "",
     wallpaper_mode: Fill = .fill,
     panel_side: Side = .bottom,
-    panel_size: i32 = 52,
+    panel_size: i32 = 44,
+    /// 0 for these two: they follow the panel's height.
+    panel_icon_size: i32 = 0,
+    tray_icon_size: i32 = 0,
+    menu_icon_size: i32 = 24,
+    menu_font_size: i32 = 13,
     panel_left: []const u8 = "menu desktops pins windows",
-    panel_right: []const u8 = "tray sound network battery clipboard bell clock",
+    panel_right: []const u8 = "tray sound network battery clipboard bell clock showdesktop",
+    /// What waits behind the small arrow instead.
+    panel_hidden: []const u8 = "",
+    panel_buttons: Buttons = .icons,
+    panel_align: Align = .left,
+    /// Icons of single programs, apart from where "tray" is; between ";".
+    tray_shown: []const u8 = "",
+    tray_hidden: []const u8 = "",
+    tray_off: []const u8 = "",
     panel_pins: []const u8 = "files terminal browser settings",
     desktop_icons: bool = true,
     desktop_icon_size: i32 = 40,
+    desktop_label_size: i32 = 12,
+    desktop_icon_space: i32 = 4,
+    popup_size: i32 = 100,
+    switcher_size: i32 = 100,
     desktop_widgets: []const u8 = "clock system cpu memory disk network",
     desktops: i32 = 6,
     clock_24h: bool = false,
     window_snap: bool = true,
-    window_titlebar: i32 = 32,
+    window_titlebar: i32 = 28,
+    window_border: i32 = 1,
+    /// 0: like all other text.
+    window_title_size: i32 = 0,
     night_mode: Night = .off,
     night_warmth: i32 = 4000,
     night_from: []const u8 = "20:00",
@@ -58,7 +81,17 @@ const limits = .{
     .panel_size = .{ 32, 96 },
     .desktops = .{ 1, max_desktops },
     .desktop_icon_size = .{ 16, 192 },
-    .window_titlebar = .{ 22, 64 },
+    .desktop_icon_space = .{ 0, 100 },
+    .popup_size = .{ 50, 300 },
+    .switcher_size = .{ 50, 300 },
+    .window_title_size = .{ 0, 40 },
+    .desktop_label_size = .{ 7, 32 },
+    .panel_icon_size = .{ 0, 90 },
+    .tray_icon_size = .{ 0, 90 },
+    .menu_icon_size = .{ 12, 96 },
+    .menu_font_size = .{ 8, 32 },
+    .window_border = .{ 0, 16 },
+    .window_titlebar = .{ 18, 64 },
     .night_warmth = .{ 1800, 6500 },
     .keyboard_rate = .{ 1, 200 },
     .keyboard_delay = .{ 100, 3000 },

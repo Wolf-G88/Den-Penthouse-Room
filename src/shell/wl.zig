@@ -115,7 +115,28 @@ pub const Options = struct {
     /// One pixel stretched over the whole size.
     tiny: bool = false,
     ctx: ?*anyopaque = null,
+    /// Shown this much bigger than it is drawn; 0 for what the user chose.
+    /// Drawing and mouse positions never notice.
+    zoom: f32 = 0,
 };
+/// What the user chose for surfaces of this name.
+pub var zoom: *const fn ([]const u8) f32 = noZoom;
+fn noZoom(_: []const u8) f32 {
+    return 1;
+}
+pub fn times(v: i32, z: f32) i32 {
+    return @intFromFloat(@round(@as(f32, @floatFromInt(v)) * z));
+}
+/// The user changed a size: whatever is open follows.
+pub fn rezoom() void {
+    for (surfs.items) |s| {
+        if (s.dead or s.layer == null) continue;
+        const z = zoom(s.o.name);
+        if (z == s.o.zoom) continue;
+        s.o.zoom = z;
+        s.ask();
+    }
+}
 
 pub const Hit = struct { r: gfx.Rect, id: u32, arg: usize = 0, slide: bool = false };
 
@@ -170,6 +191,9 @@ pub const Surf = struct {
     top: ?*c.xdg_toplevel = null,
     w: i32,
     h: i32,
+    /// The size on screen, which is w and h unless it is zoomed.
+    rw: i32 = 0,
+    rh: i32 = 0,
     /// In 120ths, as Wayland counts.
     scale: u32 = 120,
     bufs: [2]?*Buf = .{ null, null },
@@ -216,12 +240,12 @@ pub const Surf = struct {
     fn moved(s: *Surf, x: f32, y: f32) void {
         if (s.sliding) |h| return s.slid(h, x);
         if (pull) |*q| if (q.s == s) return q.motion(x, y);
-        if (s.o.do.stretch != null and held == null) shape(shapeOf(sidesAt(s, x, y)));
+        if (s.stretchy() != null and held == null) shape(shapeOf(sidesAt(s, x, y)));
         if (s.o.do.act != null) s.setHot(s.at(x, y));
         if (s.o.do.motion) |f| f(s, x, y);
     }
     fn pressed(s: *Surf, b: u32, x: f32, y: f32) void {
-        if (b == c.BTN_LEFT and s.o.do.stretch != null) {
+        if (b == c.BTN_LEFT and s.stretchy() != null) {
             const e = sidesAt(s, x, y);
             if (e.any()) return Pull.begin(s, e, x, y);
         }
@@ -243,7 +267,16 @@ pub const Surf = struct {
         if (s.o.do.release) |f| f(s, b, x, y);
     }
 
-    pub fn create(o: Options) ?*Surf {
+    /// How its edges can be dragged, if at all. Pop-ups that open at a spot
+    /// grow as a whole.
+    fn stretchy(s: *Surf) ?*const Stretch {
+        if (s.o.do.stretch) |x| return x;
+        const corner = c.ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | c.ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT;
+        return if (s.layer != null and s.o.anchor == corner and zooms(s.o.name)) &whole else null;
+    }
+    pub fn create(o0: Options) ?*Surf {
+        var o = o0;
+        if (o.zoom == 0) o.zoom = zoom(o.name);
         const s = gpa.create(Surf) catch return null;
         const wl_s = c.wl_compositor_create_surface(compositor) orelse return null;
         s.* = .{ .o = o, .wl = wl_s, .view = c.wp_viewporter_get_viewport(viewporter, wl_s) orelse return null, .w = o.w, .h = o.h };
@@ -260,12 +293,13 @@ pub const Surf = struct {
         surfs.append(gpa, s) catch return null;
         return s;
     }
-    pub fn layered(o: Options) ?*Surf {
-        const s = create(o) orelse return null;
+    pub fn layered(o0: Options) ?*Surf {
+        const s = create(o0) orelse return null;
+        const o = s.o;
         const l = c.zwlr_layer_shell_v1_get_layer_surface(layer_shell.?, s.wl, if (o.out) |x| x.wl else null, o.layer, o.name) orelse return null;
         s.layer = l;
         _ = c.zwlr_layer_surface_v1_add_listener(l, &layer_listener, s);
-        c.zwlr_layer_surface_v1_set_size(l, @intCast(o.w), @intCast(o.h));
+        c.zwlr_layer_surface_v1_set_size(l, @intCast(times(o.w, o.zoom)), @intCast(times(o.h, o.zoom)));
         c.zwlr_layer_surface_v1_set_anchor(l, o.anchor);
         c.zwlr_layer_surface_v1_set_exclusive_zone(l, o.zone);
         c.zwlr_layer_surface_v1_set_margin(l, o.margin[0], o.margin[1], o.margin[2], o.margin[3]);
@@ -325,8 +359,11 @@ pub const Surf = struct {
         if (s.o.w == w and s.o.h == h) return;
         s.o.w = w;
         s.o.h = h;
+        s.ask();
+    }
+    fn ask(s: *Surf) void {
         if (s.layer) |l| {
-            c.zwlr_layer_surface_v1_set_size(l, @intCast(w), @intCast(h));
+            c.zwlr_layer_surface_v1_set_size(l, @intCast(times(s.o.w, s.o.zoom)), @intCast(times(s.o.h, s.o.zoom)));
             c.wl_surface_commit(s.wl);
         }
     }
@@ -341,10 +378,10 @@ pub const Surf = struct {
         return @intCast(@divTrunc(@as(i64, v) * s.scale + 60, 120));
     }
     fn pw(s: *Surf) i32 {
-        return if (s.o.tiny) 1 else @max(1, s.px(s.w));
+        return if (s.o.tiny) 1 else @max(1, s.px(s.rw));
     }
     fn ph(s: *Surf) i32 {
-        return if (s.o.tiny) 1 else @max(1, s.px(s.h));
+        return if (s.o.tiny) 1 else @max(1, s.px(s.rh));
     }
     pub fn redraw(s: *Surf) void {
         s.dirty = true;
@@ -367,7 +404,7 @@ pub const Surf = struct {
         if (slot.* == null) slot.* = Buf.make(s, w, h);
         const b = slot.* orelse return;
         s.dirty = false;
-        var p: Paint = .{ .cv = gfx.Canvas.init(b.px, w, h), .s = @as(f32, @floatFromInt(s.scale)) / 120, .w = s.w, .h = s.h };
+        var p: Paint = .{ .cv = gfx.Canvas.init(b.px, w, h), .s = @as(f32, @floatFromInt(s.scale)) / 120 * s.o.zoom, .w = s.w, .h = s.h };
         if (s.o.clear) {
             // Drawn on black and on white: the difference is how much shows
             // through, so every drawing call can be used on clear surfaces.
@@ -395,7 +432,7 @@ pub const Surf = struct {
             for (b.px) |*d| d.* |= 0xff000000;
         }
         b.busy = true;
-        c.wp_viewport_set_destination(s.view, s.w, s.h);
+        c.wp_viewport_set_destination(s.view, s.rw, s.rh);
         c.wl_surface_attach(s.wl, b.wl, 0, 0);
         c.wl_surface_damage_buffer(s.wl, 0, 0, w, h);
         if (!s.o.still) {
@@ -406,9 +443,13 @@ pub const Surf = struct {
         c.wl_surface_commit(s.wl);
     }
     fn configured(s: *Surf, w: i32, h: i32) void {
-        const nw = if (w > 0) w else s.o.w;
-        const nh = if (h > 0) h else s.o.h;
-        const changed = nw != s.w or nh != s.h;
+        const rw = if (w > 0) w else times(s.o.w, s.o.zoom);
+        const rh = if (h > 0) h else times(s.o.h, s.o.zoom);
+        const nw = times(rw, 1 / s.o.zoom);
+        const nh = times(rh, 1 / s.o.zoom);
+        const changed = nw != s.w or nh != s.h or rw != s.rw or rh != s.rh;
+        s.rw = rw;
+        s.rh = rh;
         s.w = nw;
         s.h = nh;
         const first = !s.ready;
@@ -431,6 +472,26 @@ pub const Surf = struct {
 
 // Dragging edges
 
+/// A screen's size in logical pixels.
+pub var screen: *const fn (*Out) [2]i32 = undefined;
+/// Whether the user can size surfaces of this name as a whole.
+pub var zooms: *const fn ([]const u8) bool = never;
+fn never(_: []const u8) bool {
+    return false;
+}
+/// Told the new size in percent.
+pub var zoomed: *const fn (*Surf) void = undefined;
+const whole: Stretch = .{ .sides = allSides, .limits = noLimits, .done = wholeDone };
+fn allSides(_: *Surf) Sides {
+    return .{ .l = true, .r = true, .t = true, .b = true };
+}
+fn noLimits(_: *Surf) [4]i32 {
+    return .{ 1, 1, 9999, 9999 };
+}
+fn wholeDone(s: *Surf, _: gfx.Rect) void {
+    zoomed(s);
+}
+
 var pull: ?Pull = null;
 /// One edge or corner being dragged. The next size is only asked for once the
 /// last one is on screen: until then mouse positions count from the old place.
@@ -441,24 +502,27 @@ const Pull = struct {
     first: gfx.Rect,
     cur: gfx.Rect,
     want: gfx.Rect,
+    base: [2]i32,
     flying: bool = false,
     ending: bool = false,
+    zoom: f32 = 0,
 
     fn begin(s: *Surf, e: Sides, x: f32, y: f32) void {
         const at_: gfx.Rect = if (s.o.anchor & c.ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM != 0)
             // Its bottom stays put; the distance from there is all that counts.
-            .{ .x = 0, .y = -s.h, .w = s.w, .h = s.h }
+            .{ .x = 0, .y = -s.rh, .w = s.rw, .h = s.rh }
         else
-            .{ .x = s.o.margin[3], .y = s.o.margin[0], .w = s.w, .h = s.h };
-        pull = .{ .s = s, .e = e, .from = .{ x + f(at_.x), y + f(at_.y) }, .first = at_, .cur = at_, .want = at_ };
+            .{ .x = s.o.margin[3], .y = s.o.margin[0], .w = s.rw, .h = s.rh };
+        pull = .{ .s = s, .e = e, .from = .{ x * s.o.zoom + f(at_.x), y * s.o.zoom + f(at_.y) }, .base = .{ s.w, s.h }, .first = at_, .cur = at_, .want = at_ };
     }
     fn f(v: i32) f32 {
         return @floatFromInt(v);
     }
     fn motion(q: *Pull, x: f32, y: f32) void {
-        const dx: i32 = @intFromFloat(@round(x + f(q.cur.x) - q.from[0]));
-        const dy: i32 = @intFromFloat(@round(y + f(q.cur.y) - q.from[1]));
-        const lim = q.s.o.do.stretch.?.limits(q.s);
+        const dx: i32 = @intFromFloat(@round(x * q.s.o.zoom + f(q.cur.x) - q.from[0]));
+        const dy: i32 = @intFromFloat(@round(y * q.s.o.zoom + f(q.cur.y) - q.from[1]));
+        const st = q.s.stretchy() orelse return;
+        const lim = st.limits(q.s);
         var r = q.first;
         if (q.e.l) r.w -= dx else if (q.e.r) r.w += dx;
         if (q.e.t) r.h -= dy else if (q.e.b) r.h += dy;
@@ -466,14 +530,45 @@ const Pull = struct {
         if (q.e.t or q.e.b) r.h = std.math.clamp(r.h, lim[1], @max(lim[1], lim[3]));
         if (q.e.l) r.x = @max(0, q.first.x + q.first.w - r.w);
         if (q.e.t) r.y = q.first.y + q.first.h - r.h;
+        if (st == &whole) r = q.scaled(r);
         q.want = r;
         q.go();
+    }
+    /// The same shape, as big as the edge that was pulled furthest asks for.
+    fn scaled(q: *Pull, r: gfx.Rect) gfx.Rect {
+        const o = q.first;
+        const kw = f(r.w) / f(q.base[0]);
+        const kh = f(r.h) / f(q.base[1]);
+        const k0 = f(o.w) / f(q.base[0]);
+        var k = if (@abs(kw - k0) > @abs(kh - k0)) kw else kh;
+        var sw: i32 = 9999;
+        var sh: i32 = 9999;
+        if (q.s.o.out) |out| {
+            const z = screen(out);
+            sw = z[0];
+            sh = z[1];
+            k = @min(k, @min(f(z[0] - 12) / f(q.base[0]), f(z[1] - 12) / f(q.base[1])));
+        }
+        k = std.math.clamp(@round(k * 50) / 50, 0.5, 3);
+        var n: gfx.Rect = .{ .x = o.x, .y = o.y, .w = times(q.base[0], k), .h = times(q.base[1], k) };
+        // Away from the edge that is pulled; without one, from the nearer
+        // side of the screen.
+        if (q.e.l or (!q.e.r and o.x + @divTrunc(o.w, 2) > @divTrunc(sw, 2))) n.x = o.x + o.w - n.w;
+        if (q.e.t or (!q.e.b and o.y + @divTrunc(o.h, 2) > @divTrunc(sh, 2))) n.y = o.y + o.h - n.h;
+        n.x = std.math.clamp(n.x, 0, @max(0, sw - n.w));
+        n.y = std.math.clamp(n.y, 0, @max(0, sh - n.h));
+        q.zoom = k;
+        return n;
     }
     fn go(q: *Pull) void {
         if (q.flying or std.meta.eql(q.want, q.cur)) return;
         q.cur = q.want;
         q.flying = true;
         if (q.s.o.anchor & c.ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM == 0) q.s.next_margin = .{ q.cur.y, 0, 0, q.cur.x };
+        if (q.zoom > 0) {
+            q.s.o.zoom = q.zoom;
+            return q.s.ask();
+        }
         // A bar across the whole screen has no width of its own.
         q.s.resize(if (q.s.o.w == 0) 0 else q.cur.w, q.cur.h);
     }
@@ -489,7 +584,7 @@ const Pull = struct {
         const s = q.s;
         const r = q.cur;
         pull = null;
-        s.o.do.stretch.?.done(s, r);
+        if (s.stretchy()) |x| x.done(s, r);
     }
 };
 const pull_listener: c.wl_callback_listener = .{ .done = onPulled };
@@ -501,7 +596,7 @@ fn onPulled(d: ?*anyopaque, cb: ?*c.wl_callback, _: u32) callconv(.c) void {
     if (!std.meta.eql(q.want, q.cur)) q.go() else if (q.ending) q.finish();
 }
 fn sidesAt(s: *Surf, x: f32, y: f32) Sides {
-    const st = s.o.do.stretch orelse return .{};
+    const st = s.stretchy() orelse return .{};
     const can = st.sides(s);
     const w: f32 = @floatFromInt(s.w);
     const h: f32 = @floatFromInt(s.h);
@@ -614,7 +709,7 @@ var top_h: i32 = 0;
 fn onXdgConfigure(d: ?*anyopaque, x: ?*c.xdg_surface, serial: u32) callconv(.c) void {
     const s: *Surf = @ptrCast(@alignCast(d));
     c.xdg_surface_ack_configure(x, serial);
-    s.configured(if (top_w > 0) top_w else s.w, if (top_h > 0) top_h else s.h);
+    s.configured(if (top_w > 0) top_w else s.rw, if (top_h > 0) top_h else s.rh);
 }
 const top_listener: c.xdg_toplevel_listener = .{ .configure = onTopConfigure, .close = onTopClose, .configure_bounds = onBounds, .wm_capabilities = onCaps };
 fn onTopConfigure(_: ?*anyopaque, _: ?*c.xdg_toplevel, w: i32, h: i32, _: ?*c.wl_array) callconv(.c) void {
@@ -685,9 +780,9 @@ fn onLeave(_: ?*anyopaque, _: ?*c.wl_pointer, _: u32, sf: ?*c.wl_surface) callco
     if (s.o.do.leave) |f| f(s);
 }
 fn onMotion(_: ?*anyopaque, _: ?*c.wl_pointer, _: u32, x: c.wl_fixed_t, y: c.wl_fixed_t) callconv(.c) void {
-    mouse_x = @floatCast(c.wl_fixed_to_double(x));
-    mouse_y = @floatCast(c.wl_fixed_to_double(y));
     const s = held orelse hover orelse return;
+    mouse_x = @as(f32, @floatCast(c.wl_fixed_to_double(x))) / s.o.zoom;
+    mouse_y = @as(f32, @floatCast(c.wl_fixed_to_double(y))) / s.o.zoom;
     s.moved(mouse_x, mouse_y);
 }
 fn onButton(_: ?*anyopaque, _: ?*c.wl_pointer, serial: u32, _: u32, b: u32, st: u32) callconv(.c) void {

@@ -297,6 +297,34 @@ pub fn keepSize(name: []const u8, w: i32, h: i32) void {
     var b: [40]u8 = undefined;
     conf.set("layout.conf", std.fmt.bufPrint(&k, "size.{s}", .{name}) catch return, std.fmt.bufPrint(&b, "{d} {d}", .{ w, h }) catch return) catch {};
 }
+/// How big the user made a kind of pop-up, in percent. "" is all of them.
+pub fn keptZoom(name: []const u8) i32 {
+    const all = look.cfg.s.popup_size;
+    if (name.len == 0) return all;
+    if (conf.safe_mode) return 100;
+    const saved = conf.read(gpa, "layout.conf") orelse return all;
+    defer gpa.free(saved);
+    var k: [60]u8 = undefined;
+    const key = std.fmt.bufPrint(&k, "zoom.{s}", .{name}) catch return all;
+    var it = std.mem.splitScalar(u8, saved, '\n');
+    while (it.next()) |raw| {
+        const l = conf.split(raw) orelse continue;
+        if (std.mem.eql(u8, l.key, key)) return std.math.clamp(std.fmt.parseInt(i32, l.value, 10) catch return all, 50, 300);
+    }
+    return all;
+}
+pub fn keepZoom(name: []const u8, percent: ?i32) void {
+    var k: [60]u8 = undefined;
+    var b: [12]u8 = undefined;
+    const v: ?[]const u8 = if (percent) |p| std.fmt.bufPrint(&b, "{d}", .{std.math.clamp(p, 50, 300)}) catch return else null;
+    conf.set("layout.conf", std.fmt.bufPrint(&k, "zoom.{s}", .{name}) catch return, v) catch {};
+}
+/// For surfaces: how much bigger than drawn, by their name.
+pub fn zoomOf(name: []const u8) f32 {
+    if (!std.mem.startsWith(u8, name, "den-room-")) return 1;
+    for (pop.names) |n| if (std.mem.eql(u8, n[0], name[9..])) return @as(f32, @floatFromInt(keptZoom(name[9..]))) / 100;
+    return 1;
+}
 pub fn keptSize(name: []const u8) ?[2]i32 {
     if (conf.safe_mode) return null;
     const saved = conf.read(gpa, "layout.conf") orelse return null;
@@ -315,7 +343,11 @@ fn select(t: ?*Thing) void {
     for ([_]?*Thing{ old, t }) |x| if (x) |y| if (y.surf) |s| s.redraw();
 }
 pub const all_widgets = [_][]const u8{ "clock", "system", "cpu", "memory", "disk", "network" };
+/// Widgets are drawn for this width; `usual` is what they start with.
 const WW = 300;
+fn usualSize(k: Kind) [2]i32 {
+    return .{ 264, @divTrunc(heightOf(k) * 264, WW) };
+}
 fn heightOf(k: Kind) i32 {
     return switch (k) {
         .clock => 112,
@@ -346,7 +378,7 @@ pub fn rebuild(all: bool) void {
     while (it.next()) |n| {
         const k = std.meta.stringToEnum(Kind, n) orelse continue;
         if (k == .icon) continue;
-        add(.{ .kind = k, .key = std.fmt.allocPrint(gpa, "widget.{s}", .{n}) catch continue, .w = WW, .h = heightOf(k) });
+        add(.{ .kind = k, .key = std.fmt.allocPrint(gpa, "widget.{s}", .{n}) catch continue, .w = usualSize(k)[0], .h = usualSize(k)[1] });
     }
     if (look.cfg.s.desktop_icons) readDesktop();
     place();
@@ -360,10 +392,11 @@ fn dupe(s: []const u8) []const u8 {
     return if (s.len == 0) "" else gpa.dupe(u8, s) catch "";
 }
 fn iconW() i32 {
-    return @max(76, look.cfg.s.desktop_icon_size + 54);
+    const l = look.cfg.s.desktop_label_size;
+    return @max(6 * l, look.cfg.s.desktop_icon_size + 4 * l);
 }
 fn iconH() i32 {
-    return look.cfg.s.desktop_icon_size + 50;
+    return look.cfg.s.desktop_icon_size + 14 + 2 * (look.cfg.s.desktop_label_size + 5);
 }
 /// The icons have a new size: each stays where it is, and those the user
 /// never moved line up again.
@@ -375,6 +408,23 @@ pub fn sizeIcons() void {
     };
     place();
 }
+/// Makes one widget bigger or smaller by some percent of its usual size.
+pub fn growWidget(name: []const u8, by: i32) void {
+    for (things.items) |t| if (t.kind != .icon and std.mem.eql(u8, t.key[7..], name)) {
+        const u = usualSize(t.kind);
+        // From the size it has, so a shape made by hand is kept.
+        const now = @max(1, @divTrunc(t.w * 100 + @divTrunc(u[0], 2), u[0]));
+        const to = std.math.clamp(now + by, 46, 400);
+        const o = mainOut() orelse return;
+        const a = panel.area(o);
+        const w = std.math.clamp(@divTrunc(u[0] * to, 100), 120, a.w);
+        const h = std.math.clamp(@divTrunc(t.h * w, t.w), 30, a.h);
+        keepSize(name, w, h);
+        return place();
+    };
+}
+/// The usual width, for showing a kept size in percent.
+pub const usual_width = 264;
 pub fn stepIcons(up: bool) void {
     const z = &look.cfg.s.desktop_icon_size;
     const by = @max(4, @divTrunc(z.*, 32) * 4);
@@ -453,7 +503,7 @@ pub fn place() void {
     const saved = conf.read(gpa, "layout.conf") orelse gpa.dupe(u8, "") catch return;
     defer gpa.free(saved);
     for (things.items) |t| if (t.kind != .icon) {
-        const kept = keptSize(t.key[7..]) orelse [2]i32{ WW, heightOf(t.kind) };
+        const kept = keptSize(t.key[7..]) orelse usualSize(t.kind);
         t.w = std.math.clamp(kept[0], 60, a.w);
         t.h = std.math.clamp(kept[1], 30, a.h);
         if (t.surf) |s| s.resize(t.w, t.h);
@@ -488,13 +538,13 @@ pub fn place() void {
         // A smaller screen must not hide anything, but the saved spot stays.
         t.want = .{ std.math.clamp(t.want[0], 0, @max(0, z[0] - t.w)), std.math.clamp(t.want[1], a.y - 6, @max(a.y, a.y + a.h + 6 - t.h)) };
     }
-    const rows = @max(1, @divTrunc(a.h, iconH() + 4));
+    const rows = @max(1, @divTrunc(a.h, iconH() + look.cfg.s.desktop_icon_space));
     var cell: i32 = 0;
     for (things.items) |t| {
         if (t.kind != .icon or (!conf.safe_mode and find(saved, t.key) != null)) continue;
         while (cell < 1000) : (cell += 1) {
-            const x = a.x + 6 + @divTrunc(cell, rows) * (iconW() + 4);
-            const y = a.y + 4 + @mod(cell, rows) * (iconH() + 4);
+            const x = a.x + 6 + @divTrunc(cell, rows) * (iconW() + look.cfg.s.desktop_icon_space);
+            const y = a.y + 4 + @mod(cell, rows) * (iconH() + look.cfg.s.desktop_icon_space);
             const taken = for (things.items) |q| {
                 if (q == t or (q.kind == .icon and find(saved, q.key) == null)) continue;
                 if (@abs(q.want[0] - x) < @divTrunc(iconW() * 3, 5) and @abs(q.want[1] - y) < @divTrunc(iconH() * 3, 5) and q.kind == .icon) break true;
@@ -697,9 +747,19 @@ fn tidy(_: usize) void {
     var o: std.ArrayList(u8) = .empty;
     defer o.deinit(gpa);
     var it = std.mem.splitScalar(u8, old, '\n');
-    while (it.next()) |l| if (std.mem.startsWith(u8, l, "size.")) o.print(gpa, "{s}\n", .{l}) catch return;
+    while (it.next()) |l| if (std.mem.startsWith(u8, l, "size.") or std.mem.startsWith(u8, l, "zoom.")) o.print(gpa, "{s}\n", .{l}) catch return;
     conf.write("layout.conf", o.items) catch {};
     place();
+}
+/// Forgets every size made by hand, but not where things are.
+pub fn usualSizes() void {
+    const old = conf.read(gpa, "layout.conf") orelse return;
+    defer gpa.free(old);
+    var o: std.ArrayList(u8) = .empty;
+    defer o.deinit(gpa);
+    var it = std.mem.splitScalar(u8, std.mem.trimRight(u8, old, "\n"), '\n');
+    while (it.next()) |l| if (!std.mem.startsWith(u8, l, "size.") and !std.mem.startsWith(u8, l, "zoom.")) o.print(gpa, "{s}\n", .{l}) catch return;
+    conf.write("layout.conf", o.items) catch {};
 }
 fn newFolder(_: usize) void {
     var d = std.fs.cwd().openDir(userDir("DESKTOP"), .{}) catch return;
@@ -742,16 +802,16 @@ fn drawThing(s: *Surf, p0: *Paint) void {
     look.card(p0, .{ .w = s.w, .h = s.h }, false);
     // Writing grows and shrinks with the widget, as far as both sides allow.
     // Room left over goes to the bars.
-    const usual = heightOf(t.kind);
-    const k0 = @min(@as(f32, @floatFromInt(s.w)) / WW, @as(f32, @floatFromInt(s.h)) / @as(f32, @floatFromInt(usual)));
+    const made = heightOf(t.kind);
+    const k0 = @min(@as(f32, @floatFromInt(s.w)) / WW, @as(f32, @floatFromInt(s.h)) / @as(f32, @floatFromInt(made)));
     var scaled = p0.*;
     scaled.s *= k0;
     const p = &scaled;
-    const extra = @max(0, @as(i32, @intFromFloat(@as(f32, @floatFromInt(s.h)) / k0)) - usual);
+    const extra = @max(0, @as(i32, @intFromFloat(@as(f32, @floatFromInt(s.h)) / k0)) - made);
     var b: [120]u8 = undefined;
     var b2: [40]u8 = undefined;
     var b3: [40]u8 = undefined;
-    const f = look.font();
+    const f = look.font() + 1;
     const w: i32 = @intFromFloat(@as(f32, @floatFromInt(s.w)) / k0);
     switch (t.kind) {
         .clock => {
@@ -786,7 +846,7 @@ fn drawThing(s: *Surf, p0: *Paint) void {
                 const x2: i32 = 18 + @as(i32, @intFromFloat(@as(f32, @floatFromInt(@mod(k, per) + 1)) * step));
                 const y = 42 + @divTrunc(k, per) * (ch + 12);
                 look.column(p, .{ .x = x, .y = y, .w = @max(2, x2 - x - @as(i32, if (n > 8) 4 else 8)), .h = ch }, sys.core[i], look.level(sys.core[i]));
-                if (per <= 16 and lines == 1) _ = p.text(.{ .x = x, .y = y + ch + 1, .w = x2 - x - @as(i32, if (n > 8) 4 else 8), .h = 18 }, std.fmt.bufPrint(&b, "{d}", .{i + 1}) catch "", 10, th.dim, .{ .center = true });
+                if (per <= 16 and lines == 1) _ = p.text(.{ .x = x, .y = y + ch + 1, .w = x2 - x - @as(i32, if (n > 8) 4 else 8), .h = 18 }, std.fmt.bufPrint(&b, "{d}", .{i + 1}) catch "", 11, th.dim, .{ .center = true });
             }
         },
         .memory => {
@@ -832,8 +892,8 @@ fn ratio(a: u64, b: u64) f32 {
     return @as(f32, @floatFromInt(a)) / @as(f32, @floatFromInt(@max(1, b)));
 }
 fn title(p: *Paint, a: []const u8, b: []const u8, w: i32) void {
-    _ = p.text(.{ .x = 18, .y = 10, .w = 120, .h = 26 }, a, look.font() + 1, look.th.accent, .{ .bold = true });
-    _ = p.text(.{ .x = 100, .y = 10, .w = w - 118, .h = 26 }, b, look.font() - 1, look.th.text, .{ .right = true });
+    _ = p.text(.{ .x = 18, .y = 10, .w = 120, .h = 26 }, a, look.font() + 2, look.th.accent, .{ .bold = true });
+    _ = p.text(.{ .x = 100, .y = 10, .w = w - 118, .h = 26 }, b, look.font(), look.th.text, .{ .right = true });
 }
 fn drawIcon(t: *Thing, p: *Paint) void {
     const on = selected == t;
@@ -851,11 +911,12 @@ fn drawIcon(t: *Thing, p: *Paint) void {
         gfx.fileIcon(&p.cv, sym, p.n(x), p.n(6), p.n(z), look.th.accent, look.th.raised);
     }
     var lines: [2][]const u8 = undefined;
-    const n = pop.wrap(p, t.name, look.font() - 1, t.w - 6, &lines);
+    const l0 = look.cfg.s.desktop_label_size;
+    const n = pop.wrap(p, t.name, l0, t.w - 6, &lines);
     for (lines[0..n], 0..) |l, i| {
-        const r: gfx.Rect = .{ .x = 3, .y = z + 9 + @as(i32, @intCast(i)) * 18, .w = t.w - 6, .h = 18 };
+        const r: gfx.Rect = .{ .x = 3, .y = z + 9 + @as(i32, @intCast(i)) * (l0 + 5), .w = t.w - 6, .h = l0 + 5 };
         // A dark edge, so names read on any wallpaper.
-        for ([_][2]i32{ .{ 1, 1 }, .{ -1, 1 }, .{ 1, -1 }, .{ -1, -1 } }) |d| _ = p.text(.{ .x = r.x + d[0], .y = r.y + d[1], .w = r.w, .h = r.h }, l, look.font() - 1, 0x000000, .{ .center = true });
-        _ = p.text(r, l, look.font() - 1, 0xffffff, .{ .center = true });
+        for ([_][2]i32{ .{ 1, 1 }, .{ -1, 1 }, .{ 1, -1 }, .{ -1, -1 } }) |d| _ = p.text(.{ .x = r.x + d[0], .y = r.y + d[1], .w = r.w, .h = r.h }, l, l0, 0x000000, .{ .center = true });
+        _ = p.text(r, l, l0, 0xffffff, .{ .center = true });
     }
 }

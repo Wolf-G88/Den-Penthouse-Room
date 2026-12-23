@@ -72,7 +72,7 @@ pub fn tryRun(line: []const u8) bool {
         S.spawn(cmd);
         return true;
     }
-    const act = std.meta.stringToEnum(enum { files, terminal, close, minimize, maximize, fullscreen, snap, desktop, send, overview, @"switch", @"switch-back", @"show-desktop", night, @"screens-off", lock, @"restart-shell", reload, logout, @"focus-next", menu, settings, screenshot, clipboard, volume, microphone, brightness, media, power, @"window-menu" }, verb) orelse return false;
+    const act = std.meta.stringToEnum(enum { files, terminal, close, minimize, maximize, fullscreen, snap, desktop, send, overview, @"switch", @"switch-back", @"show-desktop", night, @"screens-off", lock, @"restart-shell", reload, logout, @"focus-next", menu, settings, screenshot, clipboard, volume, microphone, brightness, media, power, @"window-menu", @"resize-widget" }, verb) orelse return false;
     if (overview.active()) switch (act) {
         .overview, .@"switch", .@"switch-back" => {},
         else => overview.close(),
@@ -120,7 +120,7 @@ pub fn tryRun(line: []const u8) bool {
         .reload => main.reload(),
         .logout => main.quit(),
         // The rest is drawn by the shell.
-        .menu, .settings, .screenshot, .clipboard, .volume, .microphone, .brightness, .media, .power, .@"window-menu" => {
+        .menu, .settings, .screenshot, .clipboard, .volume, .microphone, .brightness, .media, .power, .@"window-menu", .@"resize-widget" => {
             var b: [300]u8 = undefined;
             if (act == .screenshot and eql(u8, arg, "window")) {
                 const v = f orelse return true;

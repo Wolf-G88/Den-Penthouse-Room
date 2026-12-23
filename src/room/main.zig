@@ -168,12 +168,7 @@ fn start() !void {
     S.seat = c.wlr_seat_create(S.display, "seat0");
     S.cursor = c.wlr_cursor_create();
     c.wlr_cursor_attach_output_layout(S.cursor, S.layout);
-    const cs = &S.cfg.s;
-    var sz: [16]u8 = undefined;
-    _ = setenv("XCURSOR_SIZE", try std.fmt.bufPrintZ(&sz, "{d}", .{cs.cursor_size}), 1);
-    const cursor_theme = try gpa.dupeZ(u8, cs.cursor_theme);
-    if (cs.cursor_theme.len > 0) _ = setenv("XCURSOR_THEME", cursor_theme, 1);
-    S.xcursor = c.wlr_xcursor_manager_create(if (cs.cursor_theme.len > 0) cursor_theme else std.c.getenv("XCURSOR_THEME") orelse null, @intCast(cs.cursor_size));
+    S.xcursor = pointerTheme();
     c.wlr_cursor_set_xcursor(S.cursor, S.xcursor, "default");
 
     output.init();
@@ -183,7 +178,7 @@ fn start() !void {
     input.init();
 
     const sock = c.wl_display_add_socket_auto(S.display) orelse return fail("XDG_RUNTIME_DIR is not usable.");
-    if (cs.apps_xwayland) {
+    if (S.cfg.s.apps_xwayland) {
         // Started when the first X11 program connects, not before.
         S.xwayland = c.wlr_xwayland_create(S.display, comp, true);
         if (S.xwayland) |x| {
@@ -327,6 +322,14 @@ fn onReload(_: ?*anyopaque) callconv(.c) c_int {
     reload();
     return 0;
 }
+fn pointerTheme() *c.wlr_xcursor_manager {
+    const cs = &S.cfg.s;
+    var sz: [16]u8 = undefined;
+    var name: [200]u8 = undefined;
+    _ = setenv("XCURSOR_SIZE", std.fmt.bufPrintZ(&sz, "{d}", .{cs.cursor_size}) catch "24", 1);
+    if (cs.cursor_theme.len > 0) _ = setenv("XCURSOR_THEME", std.fmt.bufPrintZ(&name, "{s}", .{cs.cursor_theme}) catch "default", 1);
+    return c.wlr_xcursor_manager_create(std.c.getenv("XCURSOR_THEME") orelse null, @intCast(cs.cursor_size));
+}
 pub fn reload() void {
     const old = S.cfg;
     loadConfig();
@@ -336,6 +339,13 @@ pub fn reload() void {
     if (!sameScreens(&old)) output.reconfigure();
     input.reload();
     if (a.desktops != b.desktops) view.rescue();
+    if (a.cursor_size != b.cursor_size or !std.mem.eql(u8, a.cursor_theme, b.cursor_theme)) {
+        const gone = S.xcursor;
+        S.xcursor = pointerTheme();
+        for (S.outputs.items) |o| _ = c.wlr_xcursor_manager_load(S.xcursor, o.out.scale);
+        input.newCursor();
+        c.wlr_xcursor_manager_destroy(gone);
+    }
     view.restyle();
     output.updateNight();
     var o = old;

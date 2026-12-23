@@ -17,7 +17,7 @@ pub fn open() void {
     const o = panel.outHere() orelse return;
     const z = desk.sizeOf(o);
     at = 0;
-    _ = pop.open(.{ .name = "den-room-power", .do = &do, .w = 640, .h = 210, .out = o }, @divTrunc(z[0] - 640, 2), @divTrunc(z[1] - 210, 2));
+    _ = pop.open(.{ .name = "den-room-power", .do = &do, .w = 640, .h = 210, .out = o }, @divTrunc(z[0] - wl.times(640, wl.zoom("den-room-power")), 2), @divTrunc(z[1] - wl.times(210, wl.zoom("den-room-power")), 2));
 }
 fn draw(s: *wl.Surf, p: *wl.Paint) void {
     look.card(p, .{ .w = s.w, .h = s.h }, true);

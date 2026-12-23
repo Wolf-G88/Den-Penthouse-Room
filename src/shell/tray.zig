@@ -7,6 +7,8 @@ const c = wl.c;
 const apps = @import("apps.zig");
 const pop = @import("pop.zig");
 const panel = @import("panel.zig");
+const look = @import("look.zig");
+const conf = @import("common").conf;
 const gpa = std.heap.c_allocator;
 
 const watcher = "org.kde.StatusNotifierWatcher";
@@ -20,6 +22,8 @@ pub const Item = struct {
     path: []const u8,
     icon: []const u8 = "",
     title: []const u8 = "",
+    /// The program's own name for it, the same every time.
+    name: []const u8 = "",
     menu: []const u8 = "",
     is_menu: bool = false,
     hidden: bool = false,
@@ -28,7 +32,7 @@ pub const Item = struct {
     ph: i32 = 0,
 
     fn free(t: *Item) void {
-        for ([_][]const u8{ t.dest, t.path, t.icon, t.title, t.menu }) |s| gpa.free(s);
+        for ([_][]const u8{ t.dest, t.path, t.icon, t.title, t.menu, t.name }) |s| gpa.free(s);
         if (t.px) |p| gpa.free(p);
         gpa.destroy(t);
     }
@@ -153,6 +157,7 @@ fn onProps(m0: ?*const bus.Msg, id: usize) void {
     const t = byId(id) orelse return;
     const m = m0 orelse return;
     readProps(t, m) catch {};
+    remember(nameOf(t));
     refresh();
 }
 fn readProps(t: *Item, m: *const bus.Msg) !void {
@@ -176,6 +181,7 @@ fn readProps(t: *Item, m: *const bus.Msg) !void {
             if (eql(u8, k, "IconName")) set(&t.icon, v);
             if (eql(u8, k, "AttentionIconName")) att_icon = v;
             if (eql(u8, k, "Title")) set(&t.title, v);
+            if (eql(u8, k, "Id")) set(&t.name, v);
             if (eql(u8, k, "Menu")) set(&t.menu, v);
             if (eql(u8, k, "Status")) status = v;
         } else if (eql(u8, s, "b")) {
@@ -210,6 +216,56 @@ fn readProps(t: *Item, m: *const bus.Msg) !void {
         gpa.free(t.icon);
         t.icon = str(att_icon);
     }
+}
+
+pub fn nameOf(t: *const Item) []const u8 {
+    return if (t.name.len > 0) t.name else t.title;
+}
+/// Where the user wants this one: its own choice, or where the rest is.
+pub fn where(t: *const Item) panel.Where {
+    return whereName(nameOf(t));
+}
+pub fn whereName(n: []const u8) panel.Where {
+    const s = &look.cfg.s;
+    if (in(s.tray_shown, n)) return .bar;
+    if (in(s.tray_hidden, n)) return .hidden;
+    if (in(s.tray_off, n)) return .off;
+    return panel.whereIs("tray");
+}
+fn in(list: []const u8, n: []const u8) bool {
+    var it = std.mem.tokenizeScalar(u8, list, ';');
+    while (it.next()) |x| if (std.mem.eql(u8, std.mem.trim(u8, x, " "), n)) return true;
+    return false;
+}
+pub fn setWhere(n: []const u8, to: panel.Where) void {
+    const s = &look.cfg.s;
+    for ([_][]const u8{ s.tray_shown, s.tray_hidden, s.tray_off }, [_][]const u8{ "tray.shown", "tray.hidden", "tray.off" }, 0..) |list, k, i| {
+        const want = i == @intFromEnum(to);
+        if (in(list, n) == want) continue;
+        var o: std.ArrayList(u8) = .empty;
+        defer o.deinit(gpa);
+        var it = std.mem.tokenizeScalar(u8, list, ';');
+        while (it.next()) |x| if (!std.mem.eql(u8, std.mem.trim(u8, x, " "), n)) o.print(gpa, "{s}{s}", .{ if (o.items.len > 0) ";" else "", x }) catch {};
+        if (want) o.print(gpa, "{s}{s}", .{ if (o.items.len > 0) ";" else "", n }) catch {};
+        conf.set("room.conf", k, if (o.items.len > 0) o.items else null) catch {};
+    }
+}
+/// Programs that had an icon before, for the settings window; caller owns it.
+pub fn known() []const u8 {
+    const t = conf.read(gpa, "layout.conf") orelse return "";
+    defer gpa.free(t);
+    var it = std.mem.splitScalar(u8, t, '\n');
+    while (it.next()) |raw| if (conf.split(raw)) |l| if (std.mem.eql(u8, l.key, "tray")) return gpa.dupe(u8, l.value) catch "";
+    return "";
+}
+fn remember(n: []const u8) void {
+    if (n.len == 0 or n.len > 100 or std.mem.indexOfAny(u8, n, ";\n") != null) return;
+    const old = known();
+    defer gpa.free(old);
+    if (in(old, n) or old.len > 4000) return;
+    const v = std.fmt.allocPrint(gpa, "{s}{s}{s}", .{ old, if (old.len > 0) ";" else "", n }) catch return;
+    defer gpa.free(v);
+    conf.set("layout.conf", "tray", v) catch {};
 }
 
 pub fn draw(p: *wl.Paint, t: *Item, x: i32, y: i32, size: i32) void {

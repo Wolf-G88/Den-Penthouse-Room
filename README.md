@@ -35,7 +35,12 @@ and opens with Meta+E.
 | Ctrl+Alt+Backspace | Restart the shell. No window closes. |
 
 Drag an edge of a widget, the panel, the start menu or a window to resize it.
-Ctrl and the mouse wheel resize the desktop icons.
+Ctrl and the mouse wheel resize the desktop icons. Every other size is under
+Settings, Sizes.
+
+Windows of one program share a button on the panel. Drag buttons, and the icons
+by the clock, into any order; right-click such an icon to put it behind the
+arrow or switch it off. Settings, Panel has all of these choices.
 
 Title bars have two buttons, minimize and close. Double-click one to maximize.
 

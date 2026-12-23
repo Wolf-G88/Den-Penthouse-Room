@@ -11,6 +11,14 @@ const Surf = wl.Surf;
 const Paint = wl.Paint;
 const gpa = wl.gpa;
 
+/// Every small window of the desktop that the user can size: its surface's
+/// name after "den-room-", and what the settings call it.
+pub const names = [_][2][]const u8{
+    .{ "menu", "Right-click menus" }, .{ "quick", "Sound, network, power" }, .{ "month", "Calendar" },
+    .{ "notes", "Notification list" }, .{ "note", "Notifications" },          .{ "clip", "Clipboard" },
+    .{ "level", "Volume bar" },       .{ "power", "Leave window" },          .{ "password", "Password window" },
+    .{ "hidden", "Hidden icons" },
+};
 pub var cur: ?*Surf = null;
 var catcher: ?*Surf = null;
 var closed_at: i64 = 0;
@@ -54,10 +62,14 @@ pub fn open(o0: wl.Options, x: i32, y: i32) ?*Surf {
     o.anchor = c.ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | c.ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT;
     o.zone = -1;
     o.keys = c.ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE;
-    o.w = @min(o.w, area.w);
-    o.h = @min(o.h, area.h);
-    const px = std.math.clamp(x, area.x, area.x + area.w - o.w);
-    const py = std.math.clamp(y, area.y, area.y + area.h - o.h);
+    // Never bigger than the screen; those with long lists just show less.
+    const z = @min(wl.zoom(o.name), @as(f32, @floatFromInt(area.w)) / @as(f32, @floatFromInt(@max(1, o.w))));
+    o.zoom = z;
+    o.h = @min(o.h, @as(i32, @intFromFloat(@as(f32, @floatFromInt(area.h)) / z)));
+    const rw = wl.times(o.w, z);
+    const rh = wl.times(o.h, z);
+    const px = std.math.clamp(x, area.x, @max(area.x, area.x + area.w - rw));
+    const py = std.math.clamp(y, area.y, @max(area.y, area.y + area.h - rh));
     o.margin = .{ py, 0, 0, px };
     // A see-through sheet over everything, so any click outside closes.
     catcher = Surf.layered(.{ .name = "den-room-sheet", .do = &catch_do, .layer = c.ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, .anchor = 15, .zone = -1, .out = out, .still = true, .tiny = true });
@@ -114,7 +126,7 @@ pub fn show(x: i32, y: i32, above: bool) void {
     }
     w = @min(w, 420);
     chosen = null;
-    _ = open(.{ .name = "den-room-menu", .do = &menu_do, .w = w, .h = h }, x, if (above) y - h else y);
+    _ = open(.{ .name = "den-room-menu", .do = &menu_do, .w = w, .h = h }, x, if (above) y - wl.times(h, wl.zoom("den-room-menu")) else y);
 }
 fn drawMenu(s: *Surf, p: *Paint) void {
     look.card(p, .{ .w = s.w, .h = s.h }, true);

@@ -14,10 +14,21 @@ const Surf = wl.Surf;
 const Paint = wl.Paint;
 const gpa = std.heap.c_allocator;
 
-const W = 640;
-const H = 566;
-const LW = 186;
-const RH = 42;
+pub const W = 560;
+pub const H = 500;
+fn LW() i32 {
+    return 104 + look.cfg.s.menu_icon_size + 4 * look.cfg.s.menu_font_size;
+}
+fn RH() i32 {
+    return @max(look.cfg.s.menu_icon_size + 12, look.cfg.s.menu_font_size + 18);
+}
+/// Height of one place in the left column.
+fn PH() i32 {
+    return RH() - 2;
+}
+fn f0() i32 {
+    return look.cfg.s.menu_font_size;
+}
 const do: wl.Do = .{ .draw = draw, .act = act, .key = key, .wheel = wheel, .closed = pop.gone, .resized = fits, .stretch = &.{ .sides = sides, .limits = limits, .done = pulled } };
 fn sides(_: *Surf) wl.Sides {
     // The corner at the menu button stays where it is.
@@ -78,7 +89,7 @@ fn filter() void {
     }
 }
 fn rows(s: *const Surf) usize {
-    return @intCast(@max(1, @divTrunc(s.h - 78, RH)));
+    return @intCast(@max(1, @divTrunc(s.h - 78, RH())));
 }
 const Place = struct { label: []const u8, icon: ?gfx.Icon = null, sign: ?look.Sign = null };
 const places = [_]Place{
@@ -93,52 +104,53 @@ fn draw(s: *Surf, p: *Paint) void {
     const th = &look.th;
     look.card(p, .{ .w = s.w, .h = s.h }, true);
     look.sign(p, .paw, 18, 16, 28, th.alert_shine);
-    _ = p.text(.{ .x = 54, .y = 12, .w = LW - 60, .h = 20 }, "DEN PENTHOUSE", look.font() - 2, th.text, .{ .bold = true });
-    _ = p.text(.{ .x = 54, .y = 30, .w = LW - 60, .h = 18 }, "ROOM", look.font() - 3, th.accent, .{ .bold = true });
+    _ = p.text(.{ .x = 54, .y = 12, .w = LW() - 60, .h = 20 }, "DEN PENTHOUSE", f0() - 2, th.text, .{ .bold = true });
+    _ = p.text(.{ .x = 54, .y = 30, .w = LW() - 60, .h = 18 }, "ROOM", f0() - 3, th.accent, .{ .bold = true });
     var y: i32 = 62;
     for (places, 0..) |q, i| {
         // A small menu keeps the lower ones, which nothing else opens.
-        if (y + 39 > s.h - 12 - 3 * 39 - 7) break;
+        if (y + PH() > s.h - 12 - 3 * PH() - 7) break;
         place(s, p, y, q, 1, i);
-        y += 39;
+        y += PH();
     }
-    y = s.h - 12 - 3 * 39;
-    p.fill(.{ .x = 18, .y = y - 7, .w = LW - 32, .h = 1 }, th.line);
+    y = s.h - 12 - 3 * PH();
+    p.fill(.{ .x = 18, .y = y - 7, .w = LW() - 32, .h = 1 }, th.line);
     for (system, 0..) |q, i| {
         place(s, p, y, q, 2, i);
-        y += 39;
+        y += PH();
     }
-    p.fill(.{ .x = LW, .y = 18, .w = 1, .h = s.h - 36 }, th.line);
+    p.fill(.{ .x = LW(), .y = 18, .w = 1, .h = s.h - 36 }, th.line);
 
-    const f: gfx.Rect = .{ .x = LW + 14, .y = 16, .w = s.w - LW - 30, .h = 38 };
+    const f: gfx.Rect = .{ .x = LW() + 14, .y = 16, .w = s.w - LW() - 30, .h = 38 };
     p.round(f, 7, th.accent);
     p.round(f.inset(1), 6, gfx.mix(th.surface, 0, 60));
     p.icon(.search, f.x + 10, f.y + 9, 20, th.accent);
-    const tw = p.text(.{ .x = f.x + 40, .y = f.y, .w = f.w - 50, .h = f.h }, if (query.items.len > 0) query.items else "Type to search", look.font() + 1, if (query.items.len > 0) th.text else th.dim, .{});
+    const tw = p.text(.{ .x = f.x + 40, .y = f.y, .w = f.w - 50, .h = f.h }, if (query.items.len > 0) query.items else "Type to search", f0() + 1, if (query.items.len > 0) th.text else th.dim, .{});
     p.fill(.{ .x = f.x + 41 + (if (query.items.len > 0) tw else -3), .y = f.y + 9, .w = 2, .h = 20 }, th.accent);
 
     const n = rows(s);
     y = 66;
     if (found.items.len == 0) {
         var b: [200]u8 = undefined;
-        const r: gfx.Rect = .{ .x = LW + 10, .y = y, .w = s.w - LW - 22, .h = RH };
+        const r: gfx.Rect = .{ .x = LW() + 10, .y = y, .w = s.w - LW() - 22, .h = RH() };
         look.lit(p, r, true);
         look.sign(p, .terminal, r.x + 9, r.y + 9, 24, th.accent_text);
-        _ = p.text(.{ .x = r.x + 46, .y = r.y, .w = r.w - 50, .h = r.h }, std.fmt.bufPrint(&b, "Run \"{s}\"", .{query.items[0..@min(150, query.items.len)]}) catch "Run it", look.font() + 1, th.accent_text, .{});
+        _ = p.text(.{ .x = r.x + 46, .y = r.y, .w = r.w - 50, .h = r.h }, std.fmt.bufPrint(&b, "Run \"{s}\"", .{query.items[0..@min(150, query.items.len)]}) catch "Run it", f0() + 1, th.accent_text, .{});
         _ = s.hit(r, 4, 0);
         return;
     }
     for (found.items[@min(scroll, found.items.len)..], scroll..) |ai, i| {
         if (i >= scroll + n) break;
         const a = &apps.list.items[ai];
-        const r: gfx.Rect = .{ .x = LW + 10, .y = y, .w = s.w - LW - 30, .h = RH - 2 };
+        const r: gfx.Rect = .{ .x = LW() + 10, .y = y, .w = s.w - LW() - 30, .h = RH() - 2 };
         const hot = s.hit(r, 3, i);
         if (i == at or hot) look.lit(p, r, i == at);
         const col = if (i == at) th.accent_text else th.text;
-        apps.drawIcon(p, a.icon, a.name, r.x + 8, r.y + 6, 28);
-        const w = p.text(.{ .x = r.x + 46, .y = r.y, .w = r.w - 56, .h = r.h }, a.name, look.font() + 1, col, .{});
-        if (r.w - 76 - w > 60 and a.generic.len > 0 and !std.mem.eql(u8, a.generic, a.name)) _ = p.text(.{ .x = r.x + 62 + w, .y = r.y, .w = r.w - 72 - w, .h = r.h }, a.generic, look.font() - 2, if (i == at) col else th.dim, .{});
-        y += RH;
+        const z = look.cfg.s.menu_icon_size;
+        apps.drawIcon(p, a.icon, a.name, r.x + 8, r.y + @divTrunc(r.h - z, 2), z);
+        const w = p.text(.{ .x = r.x + z + 18, .y = r.y, .w = r.w - z - 28, .h = r.h }, a.name, f0() + 1, col, .{});
+        if (r.w - z - 48 - w > 60 and a.generic.len > 0 and !std.mem.eql(u8, a.generic, a.name)) _ = p.text(.{ .x = r.x + z + 34 + w, .y = r.y, .w = r.w - z - 44 - w, .h = r.h }, a.generic, f0() - 2, if (i == at) col else th.dim, .{});
+        y += RH();
     }
     if (found.items.len > n) {
         const full: f32 = @floatFromInt(s.h - 90);
@@ -147,12 +159,14 @@ fn draw(s: *Surf, p: *Paint) void {
     }
 }
 fn place(s: *Surf, p: *Paint, y: i32, q: Place, id: u32, i: usize) void {
-    const r: gfx.Rect = .{ .x = 10, .y = y, .w = LW - 18, .h = 37 };
+    const r: gfx.Rect = .{ .x = 10, .y = y, .w = LW() - 18, .h = PH() - 2 };
     const hot = s.hit(r, id, i);
     if (hot) look.lit(p, r, false);
     const col = if (id == 2 and i == 2) look.th.alert_shine else look.th.accent;
-    if (q.icon) |g| p.icon(g, r.x + 9, r.y + 8, 21, col) else look.sign(p, q.sign.?, r.x + 9, r.y + 8, 21, col);
-    _ = p.text(.{ .x = r.x + 42, .y = r.y, .w = r.w - 46, .h = r.h }, q.label, look.font() + 1, look.th.text, .{});
+    const z = @divTrunc(look.cfg.s.menu_icon_size * 7, 8);
+    const zy = r.y + @divTrunc(r.h - z, 2);
+    if (q.icon) |g| p.icon(g, r.x + 9, zy, z, col) else look.sign(p, q.sign.?, r.x + 9, zy, z, col);
+    _ = p.text(.{ .x = r.x + z + 20, .y = r.y, .w = r.w - z - 24, .h = r.h }, q.label, f0() + 1, look.th.text, .{});
 }
 fn act(s: *Surf, id: u32, i: usize, b: u32) void {
     switch (id) {

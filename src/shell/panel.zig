@@ -16,6 +16,7 @@ const quick = @import("quick.zig");
 const notify = @import("notify.zig");
 const clip = @import("clip.zig");
 const desk = @import("desk.zig");
+const tasks = @import("tasks.zig");
 const main = @import("main.zig");
 const common = @import("common");
 const gfx = common.gfx;
@@ -27,7 +28,7 @@ var bars: std.ArrayList(*Surf) = .empty;
 /// The screen the last shortcut was used on.
 pub var here: []const u8 = "";
 
-const do: wl.Do = .{ .draw = draw, .act = act, .wheel = wheel, .closed = gone, .stretch = &.{ .sides = sides, .limits = limits, .done = pulled, .grip = 4 } };
+const do: wl.Do = .{ .draw = draw, .act = act, .press = press, .release = release, .motion = motion, .leave = leave, .wheel = wheel, .closed = gone, .stretch = &.{ .sides = sides, .limits = limits, .done = pulled, .grip = 4 } };
 fn sides(_: *Surf) wl.Sides {
     return if (top()) .{ .b = true } else .{ .t = true };
 }
@@ -74,6 +75,7 @@ pub fn rebuild() void {
 }
 pub fn redraw() void {
     for (bars.items) |b| b.redraw();
+    if (pop.cur) |s| if (s.o.do == &strip_do) s.redraw();
 }
 pub fn outHere() ?*wl.Out {
     for (wl.outs.items) |o| if (o.ready and std.mem.eql(u8, o.name, here)) return o;
@@ -89,15 +91,66 @@ pub fn area(o: *wl.Out) gfx.Rect {
 /// Opens a list next to the panel, centered on x.
 pub fn nextTo(s: *Surf, x: i32, w: i32) [2]i32 {
     const z = desk.sizeOf(s.o.out.?);
+    // `w` is the drawn width; pop.open keeps it on the screen.
     return .{ x - @divTrunc(w, 2), if (top()) height() + 6 else z[1] };
 }
 
-const Id = enum(u32) { menu = 1, desk, pin, window, tray, sound, network, battery, clipboard, bell, clock, meter, _ };
-var spots: [16]struct { id: u32 = 0, x: i32 = 0 } = @splat(.{});
+const Id = enum(u32) { menu = 1, desk, task, tray, sound, network, battery, clipboard, bell, clock, cpu, memory, speed, showdesktop, arrow, _ };
+pub const task_id = @intFromEnum(Id.task);
+
+/// What can stand at the right end, in its usual order, and its name.
+pub const parts = [_][2][]const u8{
+    .{ "cpu", "Processor bars" }, .{ "memory", "Memory bar" }, .{ "speed", "Network speed" }, .{ "tray", "Icons of programs" },
+    .{ "sound", "Sound" },        .{ "network", "Network" },   .{ "battery", "Battery" },    .{ "clipboard", "Clipboard" },
+    .{ "bell", "Notifications" }, .{ "clock", "Clock" },       .{ "showdesktop", "Show desktop" },
+};
+pub const Where = enum { bar, hidden, off };
+pub const where_names = [_][]const u8{ "On the panel", "Behind the arrow", "Off" };
+pub fn listed(list: []const u8, w: []const u8) bool {
+    var it = std.mem.tokenizeScalar(u8, list, ' ');
+    while (it.next()) |x| if (std.mem.eql(u8, x, w)) return true;
+    return false;
+}
+pub fn whereIs(name: []const u8) Where {
+    const s = &look.cfg.s;
+    return if (listed(s.panel_right, name)) .bar else if (listed(s.panel_hidden, name)) .hidden else .off;
+}
+/// `list` with the part in it, in front of those that usually follow it, or
+/// without it.
+fn with(a: std.mem.Allocator, list: []const u8, i: usize, in: bool) []const u8 {
+    var o: std.ArrayList(u8) = .empty;
+    var done = !in;
+    var it = std.mem.tokenizeScalar(u8, list, ' ');
+    while (it.next()) |x| {
+        if (std.mem.eql(u8, x, parts[i][0])) continue;
+        for (parts[i + 1 ..]) |n| if (!done and std.mem.eql(u8, n[0], x)) {
+            done = true;
+            o.print(a, " {s}", .{parts[i][0]}) catch {};
+        };
+        o.print(a, " {s}", .{x}) catch {};
+    }
+    if (!done) o.print(a, " {s}", .{parts[i][0]}) catch {};
+    return std.mem.trimLeft(u8, o.items, " ");
+}
+/// Moves a part of the right end: `v` is its number times 3 plus where to.
+pub fn moveTo(v: usize) void {
+    const i = v / 3;
+    const to: Where = @enumFromInt(v % 3);
+    if (whereIs(parts[i][0]) == to) return;
+    var ar = std.heap.ArenaAllocator.init(gpa);
+    defer ar.deinit();
+    const right = with(ar.allocator(), look.cfg.s.panel_right, i, to == .bar);
+    const hidden = with(ar.allocator(), look.cfg.s.panel_hidden, i, to == .hidden);
+    main.save("panel.right", right);
+    main.save("panel.hidden", hidden);
+}
 
 pub fn draw(s: *Surf, p: *Paint) void {
     const th = &look.th;
     const h = s.h;
+    if (drag) |*d| if (d.s == s) {
+        d.stale = false;
+    };
     p.fill(.{ .w = s.w, .h = h }, th.panel);
     // The edge towards the desktop: blue, warming to crimson at the ends.
     const ey: i32 = if (top()) h - 2 else 0;
@@ -110,12 +163,83 @@ pub fn draw(s: *Surf, p: *Paint) void {
         p.fill(.{ .x = x0, .y = ey, .w = x1 - x0, .h = 2 }, gfx.mix(th.accent_deep, th.alert_shine, @min(256, t)));
     }
     // The right side first: it keeps its size, windows take what is left.
-    var rx = s.w - 6;
-    var it = std.mem.splitBackwardsScalar(u8, look.cfg.s.panel_right, ' ');
+    const right = look.cfg.s.panel_right;
+    // The show desktop strip reaches into the corner.
+    var rx = if (std.mem.endsWith(u8, right, "showdesktop")) s.w else s.w - 6;
+    var it = std.mem.splitBackwardsScalar(u8, right, ' ');
     while (it.next()) |name| rx -= piece(s, p, name, rx, h, true, 0);
+    // Icons of programs the user wants here although the rest is not.
+    if (!listed(right, "tray")) rx -= piece(s, p, "tray", rx, h, true, 0);
+    if (anyHidden()) rx -= piece(s, p, "arrow", rx, h, true, 0);
     var x: i32 = 4;
     var jt = std.mem.tokenizeScalar(u8, look.cfg.s.panel_left, ' ');
     while (jt.next()) |name| x += piece(s, p, name, x, h, false, rx - 8);
+}
+fn anyHidden() bool {
+    var it = std.mem.tokenizeScalar(u8, look.cfg.s.panel_hidden, ' ');
+    while (it.next()) |n| if (!std.mem.eql(u8, n, "tray") and wide(n, height()) > 0) return true;
+    for (tray.items.items) |t| if (tray.where(t) == .hidden) return true;
+    return false;
+}
+/// How wide a part of the right end is on a panel of height h; 0 when it has
+/// nothing to show.
+fn wide(name: []const u8, h: i32) i32 {
+    const eql = std.mem.eql;
+    const fs = textSize(h);
+    const small = traySize(h);
+    const tw = common.text.width;
+    if (eql(u8, name, "clock")) {
+        var b1: [32]u8 = undefined;
+        var b2: [48]u8 = undefined;
+        return @max(tw(main.timeText(&b1, false), fs + 1, true), if (h >= 40) tw(main.dateText(&b2), fs - 2, false) else 0) + 22;
+    }
+    if (eql(u8, name, "cpu")) {
+        const k: i32 = @intCast(@min(sys.cores, 32));
+        return k * (@as(i32, if (k > 12) 4 else 6) + 1) + 12;
+    }
+    if (eql(u8, name, "memory")) return 25;
+    if (eql(u8, name, "speed")) return 92;
+    if (eql(u8, name, "battery")) return if (sys.battery == null) 0 else small + 12 + tw("100%", fs - 2, false);
+    if (eql(u8, name, "showdesktop")) return 12;
+    for ([_][]const u8{ "arrow", "sound", "network", "clipboard", "bell" }) |x| if (eql(u8, x, name)) return small + 12;
+    return 0;
+}
+
+// Behind the arrow
+
+const strip_do: wl.Do = .{ .draw = drawStrip, .act = act, .wheel = wheel, .key = keyStrip, .closed = pop.gone };
+fn openStrip(s: *Surf, mx: i32) void {
+    const h = @max(40, height());
+    const w = @max(40, strip(null, null, h) + 12);
+    const at = nextTo(s, mx, wl.times(w, wl.zoom("den-room-hidden")));
+    _ = pop.open(.{ .name = "den-room-hidden", .do = &strip_do, .w = w, .h = h, .out = s.o.out }, at[0], at[1]);
+}
+fn keyStrip(_: *Surf, k: wl.Key) void {
+    if (k.sym == c.XKB_KEY_Escape) pop.close();
+}
+fn drawStrip(s: *Surf, p: *Paint) void {
+    p.round(.{ .w = s.w, .h = s.h }, 8, look.th.accent_deep);
+    p.round((gfx.Rect{ .w = s.w, .h = s.h }).inset(1), 7, look.th.panel);
+    _ = strip(s, p, s.h);
+}
+/// Draws what is hidden, or only says how wide it is.
+fn strip(s: ?*Surf, p: ?*Paint, h: i32) i32 {
+    var x: i32 = 0;
+    var it = std.mem.tokenizeScalar(u8, look.cfg.s.panel_hidden, ' ');
+    while (it.next()) |n| if (!std.mem.eql(u8, n, "tray")) {
+        x += if (p) |q| piece(s.?, q, n, x + 6, h, false, 0) else wide(n, h);
+    };
+    for (tray.items.items, 0..) |t, i| if (tray.where(t) == .hidden) {
+        if (p) |q| trayIcon(s.?, q, t, i, x + 6, h);
+        x += traySize(h) + 12;
+    };
+    return x;
+}
+fn trayIcon(s: *Surf, p: *Paint, t: *tray.Item, i: usize, x: i32, h: i32) void {
+    const z = traySize(h);
+    const r: gfx.Rect = .{ .x = x, .y = 0, .w = z + 12, .h = h };
+    if (s.hit(r, @intFromEnum(Id.tray), i)) look.lit(p, .{ .x = r.x, .y = 6, .w = r.w, .h = h - 12 }, false);
+    tray.draw(p, t, x + 6, @divTrunc(h - z, 2), z);
 }
 
 /// Draws one part at x and returns its width. For the right side x is where
@@ -124,18 +248,20 @@ fn piece(s: *Surf, p: *Paint, name: []const u8, x: i32, h: i32, right: bool, lim
     const th = &look.th;
     const eql = std.mem.eql;
     // Everything on the panel grows and shrinks with it; made for 52.
-    const isz = part(h, 28);
+    const own = look.cfg.s.panel_icon_size;
+    const isz = iconSize(h);
     const cell = part(h, 36);
-    const small = part(h, 22);
+    const small = traySize(h);
     const slot = small + 12;
-    const fs = std.math.clamp(@divTrunc(look.font() * h, 52), look.font() - 2, look.font() * 2);
+    const fs = textSize(h);
     const Simple = struct { []const u8, Id, look.Sign };
     if (eql(u8, name, "menu")) {
-        const w = h + 6;
+        const z = if (own > 0) isz else cell;
+        const w = z + part(h, 22);
         const r = place(x, w, h, right);
         const hot = s.hit(r, 1, 0) or menu.isOpen();
         if (hot) look.lit(p, r.inset(4), false);
-        const z = cell;
+
         look.sign(p, .paw, r.x + @divTrunc(w - z, 2), @divTrunc(h - z, 2), z, if (hot) th.alert_shine else th.accent);
         return w + sep(p, x + w, h, right);
     }
@@ -162,44 +288,35 @@ fn piece(s: *Surf, p: *Paint, name: []const u8, x: i32, h: i32, right: bool, lim
         }
         return w + sep(p, x0 + w, h, right);
     }
-    if (eql(u8, name, "pins")) {
-        var w: i32 = 0;
-        var it = std.mem.tokenizeScalar(u8, look.cfg.s.panel_pins, ' ');
-        var i: usize = 0;
-        while (it.next()) |_| w += h;
-        const x0 = if (right) x - w else x;
-        it.reset();
-        while (it.next()) |id| : (i += 1) {
-            const r: gfx.Rect = .{ .x = x0 + @as(i32, @intCast(i)) * h, .y = 0, .w = h, .h = h };
-            if (s.hit(r, 3, i)) look.lit(p, r.inset(4), false);
-            pinIcon(p, id, r.x + @divTrunc(h - isz, 2), @divTrunc(h - isz, 2), isz);
-        }
-        return w + sep(p, x0 + w, h, right);
+    if (eql(u8, name, "pins") or eql(u8, name, "windows")) {
+        // Pins and windows share their buttons, where the first of them is.
+        const left = look.cfg.s.panel_left;
+        const pins = listed(left, "pins");
+        const both = pins and listed(left, "windows");
+        if (right or (both and !eql(u8, name, if (std.mem.indexOf(u8, left, "pins").? < std.mem.indexOf(u8, left, "windows").?) "pins" else "windows"))) return 0;
+        return tasks.draw(s, p, x, h, limit, pins, both or !pins);
     }
-    if (eql(u8, name, "windows")) {
-        var n: i32 = 0;
-        for (room.st.windows.items) |w| {
-            if (w.desk == room.st.desk or w.urgent) n += 1;
-        }
-        const room_w = limit - x;
-        if (n == 0 or room_w < 40) return @max(0, room_w);
-        const bw = @min(200, @divTrunc(room_w, n));
-        var i: i32 = 0;
-        for (room.st.windows.items) |w| {
-            if (w.desk != room.st.desk and !w.urgent) continue;
-            const r: gfx.Rect = .{ .x = x + i * bw + 2, .y = 5, .w = bw - 4, .h = h - 10 };
-            i += 1;
-            const hot = s.hit(r, 4, w.id);
-            if (w.focused or hot or w.urgent) {
-                p.round(r, 5, if (w.urgent) th.alert else if (w.focused) gfx.mix(th.panel, th.accent_deep, 120) else th.raised);
-            }
-            p.fill(.{ .x = r.x + 8, .y = r.y + r.h - 2, .w = r.w - 16, .h = 2 }, if (w.focused) th.accent else gfx.mix(th.panel, th.line, 200));
-            const app = apps.ofWindow(w.app);
-            const z = part(h, 24);
-            if (r.w >= z + 4) apps.drawIcon(p, if (app) |a| a.icon else w.app, if (app) |a| a.name else w.title, r.x + 8, @divTrunc(h - z, 2), z);
-            if (r.w > z + 40) _ = p.text(.{ .x = r.x + z + 15, .y = r.y, .w = r.w - z - 22, .h = r.h }, if (w.title.len > 0) w.title else w.app, fs - 1, if (w.minimized) th.dim else th.panel_text, .{});
-        }
-        return room_w;
+    if (eql(u8, name, "arrow")) {
+        const w = wide(name, h);
+        const r = place(x, w, h, right);
+        const open = pop.isOpen(&strip_do);
+        const hot = s.hit(r, @intFromEnum(Id.arrow), 0);
+        if (hot or open) look.lit(p, .{ .x = r.x, .y = 6, .w = w, .h = h - 12 }, false);
+        const q = @as(f32, @floatFromInt(small)) * 0.23;
+        const mx = @as(f32, @floatFromInt(r.x)) + @as(f32, @floatFromInt(w)) / 2;
+        const my = @as(f32, @floatFromInt(h)) / 2;
+        const d: f32 = if (top()) -q / 2 else q / 2;
+        p.line(mx - q, my + d, mx, my - d, 2, th.panel_text);
+        p.line(mx, my - d, mx + q, my + d, 2, th.panel_text);
+        return w;
+    }
+    if (eql(u8, name, "showdesktop")) {
+        const w = wide(name, h);
+        const r = place(x, w, h, right);
+        const hot = s.hit(r, @intFromEnum(Id.showdesktop), 0);
+        if (hot) p.fill(.{ .x = r.x + 4, .y = 2, .w = w - 4, .h = h - 2 }, th.raised);
+        p.fill(.{ .x = r.x + 4, .y = 8, .w = 1, .h = h - 16 }, if (hot) th.accent else gfx.mix(th.panel, th.line, 230));
+        return w;
     }
     if (eql(u8, name, "clock")) {
         var b1: [32]u8 = undefined;
@@ -208,24 +325,25 @@ fn piece(s: *Surf, p: *Paint, name: []const u8, x: i32, h: i32, right: bool, lim
         const t2 = main.dateText(&b2);
         // A thin panel has room for the time alone.
         const two = h >= 40;
-        const w = @max(p.width(t1, fs + 1, true), if (two) p.width(t2, fs - 3, false) else 0) + 22;
+        const w = wide(name, h);
         const r = place(x, w, h, right);
-        if (s.hit(r, 11, 0)) look.lit(p, r.inset(3), false);
+        if (s.hit(r, @intFromEnum(Id.clock), 0)) look.lit(p, r.inset(3), false);
         const mid = @divTrunc(h, 2);
         const up = part(h, 20);
         _ = p.text(if (two) .{ .x = r.x, .y = mid - up + 1, .w = w, .h = up } else r, t1, fs + 1, th.panel_text, .{ .center = true, .bold = true });
-        if (two) _ = p.text(.{ .x = r.x, .y = mid, .w = w, .h = part(h, 17) }, t2, fs - 3, th.dim, .{ .center = true });
+        if (two) _ = p.text(.{ .x = r.x, .y = mid, .w = w, .h = part(h, 17) }, t2, fs - 2, th.dim, .{ .center = true });
         return w;
     }
     if (eql(u8, name, "tray")) {
-        const w: i32 = @as(i32, @intCast(tray.items.items.len)) * slot;
-        if (w == 0) return 0;
-        const x0 = if (right) x - w else x;
-        for (tray.items.items, 0..) |t, i| {
-            const r: gfx.Rect = .{ .x = x0 + @as(i32, @intCast(i)) * slot, .y = 0, .w = slot, .h = h };
-            if (s.hit(r, 5, i)) look.lit(p, .{ .x = r.x, .y = 6, .w = slot, .h = h - 12 }, false);
-            tray.draw(p, t, r.x + 6, @divTrunc(h - small, 2), small);
+        var w: i32 = 0;
+        for (tray.items.items) |t| {
+            if (tray.where(t) == .bar) w += slot;
         }
+        var at = if (right) x - w else x;
+        for (tray.items.items, 0..) |t, i| if (tray.where(t) == .bar) {
+            trayIcon(s, p, t, i, at, h);
+            at += slot;
+        };
         return w;
     }
     if (eql(u8, name, "cpu") or eql(u8, name, "memory")) {
@@ -233,9 +351,9 @@ fn piece(s: *Surf, p: *Paint, name: []const u8, x: i32, h: i32, right: bool, lim
         const cpu = eql(u8, name, "cpu");
         const k: i32 = if (cpu) @intCast(@min(sys.cores, 32)) else 1;
         const cw: i32 = if (cpu) (if (k > 12) 4 else 6) else 12;
-        const w = k * (cw + 1) + 12;
+        const w = wide(name, h);
         const r = place(x, w, h, right);
-        _ = s.hit(r, 12, 0);
+        _ = s.hit(r, @intFromEnum(if (cpu) Id.cpu else Id.memory), 0);
         for (0..@intCast(k)) |i| {
             const v = if (cpu) sys.core[i] else @as(f32, @floatFromInt(sys.mem_used)) / @as(f32, @floatFromInt(sys.mem_all));
             look.column(p, .{ .x = r.x + 6 + @as(i32, @intCast(i)) * (cw + 1), .y = 10, .w = cw, .h = h - 20 }, v, look.level(v));
@@ -243,8 +361,9 @@ fn piece(s: *Surf, p: *Paint, name: []const u8, x: i32, h: i32, right: bool, lim
         return w;
     }
     if (eql(u8, name, "speed")) {
-        const w = 92;
+        const w = wide(name, h);
         const r = place(x, w, h, right);
+        _ = s.hit(r, @intFromEnum(Id.speed), 0);
         var b: [32]u8 = undefined;
         var q: [40]u8 = undefined;
         const mid = @divTrunc(h, 2);
@@ -254,9 +373,9 @@ fn piece(s: *Surf, p: *Paint, name: []const u8, x: i32, h: i32, right: bool, lim
     }
     if (eql(u8, name, "battery")) {
         const bt = sys.battery orelse return 0;
-        const w = small + 6 + p.width("100%", fs - 2, false) + 6;
+        const w = wide(name, h);
         const r = place(x, w, h, right);
-        if (s.hit(r, 8, 0)) look.lit(p, .{ .x = r.x, .y = 6, .w = w, .h = h - 12 }, false);
+        if (s.hit(r, @intFromEnum(Id.battery), 0)) look.lit(p, .{ .x = r.x, .y = 6, .w = w, .h = h - 12 }, false);
         const y = @divTrunc(h - small, 2);
         const col = if (bt.pct <= 15 and !bt.charging) th.alert_shine else th.accent;
         p.fill(.{ .x = r.x + 3 + @divTrunc(small * 4, 22), .y = y + @divTrunc(small * 8, 22), .w = @divTrunc(@as(i32, @intCast(bt.pct)) * small * 13, 2200), .h = @divTrunc(small * 7, 22) }, col);
@@ -284,8 +403,20 @@ fn piece(s: *Surf, p: *Paint, name: []const u8, x: i32, h: i32, right: bool, lim
     };
     return 0;
 }
+pub fn textSize(h: i32) i32 {
+    return std.math.clamp(@divTrunc(look.font() * h, 44), look.font() - 3, look.font() * 2);
+}
+/// How big tray icons are, and the signs next to them, on a panel of `h`.
+pub fn traySize(h: i32) i32 {
+    const own = look.cfg.s.tray_icon_size;
+    return if (own > 0) @min(own, h - 4) else part(h, 22);
+}
+pub fn iconSize(h: i32) i32 {
+    const own = look.cfg.s.panel_icon_size;
+    return if (own > 0) @min(own, h - 4) else part(h, 28);
+}
 /// A size that fits a panel of 52, for one of `h`.
-fn part(h: i32, v: i32) i32 {
+pub fn part(h: i32, v: i32) i32 {
     return @divTrunc(v * h + 26, 52);
 }
 fn place(x: i32, w: i32, h: i32, right: bool) gfx.Rect {
@@ -297,18 +428,12 @@ fn sep(p: *Paint, x: i32, h: i32, right: bool) i32 {
     return 8;
 }
 
-fn pinAt(i: usize) ?[]const u8 {
-    var it = std.mem.tokenizeScalar(u8, look.cfg.s.panel_pins, ' ');
-    var k: usize = 0;
-    while (it.next()) |id| : (k += 1) if (k == i) return id;
-    return null;
-}
-fn byId(id: []const u8) ?*apps.App {
+pub fn byId(id: []const u8) ?*apps.App {
     apps.load();
     for (apps.list.items) |*x| if (std.mem.eql(u8, x.id, id)) return x;
     return null;
 }
-fn pinIcon(p: *Paint, id: []const u8, x: i32, y: i32, z: i32) void {
+pub fn pinIcon(p: *Paint, id: []const u8, x: i32, y: i32, z: i32) void {
     const th = &look.th;
     if (std.mem.eql(u8, id, "files")) return if (byId("penthouse")) |a| apps.drawIcon(p, a.icon, a.name, x, y, z) else p.icon(.folder, x, y, z, gfx.folder_col);
     if (std.mem.eql(u8, id, "terminal")) return look.sign(p, .terminal, x, y, z, th.accent);
@@ -330,18 +455,29 @@ pub fn browser() void {
 
 fn act(s: *Surf, id: u32, arg: usize, b: u32) void {
     here = s.o.out.?.name;
+    hideTip();
+    const i: Id = @enumFromInt(id);
+    // These can be dragged, so a click only counts when it ends.
+    if (b == c.BTN_LEFT and s.o.do == &do and (i == .task or (partOf(id) != null and i != .showdesktop))) {
+        for (s.hits.items) |q| if (q.id == id and q.arg == arg) {
+            drag = .{ .s = s, .id = id, .arg = arg, .from = wl.mouse_x, .off = wl.mouse_x - @as(f32, @floatFromInt(q.r.x)), .w = q.r.w };
+        };
+        return;
+    }
+    click(s, id, arg, b);
+}
+fn click(s: *Surf, id: u32, arg: usize, b: u32) void {
     const right = b == c.BTN_RIGHT;
-    const mx: i32 = @intFromFloat(wl.mouse_x);
-    if (right and id != 4 and id != 5 and id != 3) return ownMenu(s, mx);
+    const in_strip = s.o.do == &strip_do;
+    const m: i32 = @intFromFloat(wl.mouse_x);
+    // Where that is on the screen.
+    const mx = if (in_strip) s.o.margin[3] + wl.times(m, s.o.zoom) else m;
+    if (in_strip) pop.close();
+    if (right and id != @intFromEnum(Id.task) and id != @intFromEnum(Id.tray)) return ownMenu(s, mx, partOf(id));
     switch (@as(Id, @enumFromInt(id))) {
         .menu => menu.toggle(),
         .desk => room.send("do desktop {d}", .{arg + 1}),
-        .pin => if (pinAt(arg)) |x| if (right) pinMenu(s, mx, arg) else openPin(x),
-        .window => {
-            if (b == c.BTN_MIDDLE) return room.send("close {d}", .{arg});
-            if (right) return windowMenu(@intCast(arg), nextTo(s, mx, 200)[0], nextTo(s, mx, 200)[1]);
-            room.send("toggle {d}", .{arg});
-        },
+        .task => tasks.press(s, arg, b, mx),
         .tray => {
             const z = desk.sizeOf(s.o.out.?);
             tray.press(arg, b, mx, if (top()) height() else z[1] - height());
@@ -352,8 +488,193 @@ fn act(s: *Surf, id: u32, arg: usize, b: u32) void {
         .clipboard => clip.toggle(s, mx),
         .bell => if (b == c.BTN_MIDDLE) notify.setQuiet(!notify.quiet) else notify.toggle(s, mx),
         .clock => @import("calendar.zig").toggle(s, mx),
+        .showdesktop => room.send("do show-desktop", .{}),
+        .arrow => openStrip(s, mx),
         else => {},
     }
+}
+/// Which part of the right end this is, if it is one.
+fn partOf(id: u32) ?usize {
+    const n = std.enums.tagName(Id, @enumFromInt(id)) orelse return null;
+    for (parts, 0..) |x, i| if (std.mem.eql(u8, x[0], n)) return i;
+    return null;
+}
+fn press(s: *Surf, b: u32, x: f32, _: f32) void {
+    here = s.o.out.?.name;
+    if (b == c.BTN_RIGHT) ownMenu(s, @intFromFloat(x), null);
+}
+
+// Dragging buttons and icons into another order
+
+const Drag = struct { s: *Surf, id: u32, arg: usize, from: f32, off: f32, w: i32, on: bool = false, stale: bool = false };
+var drag: ?Drag = null;
+/// Where a button that is being dragged is drawn.
+pub fn heldX(s: *Surf, i: usize) ?i32 {
+    const d = drag orelse return null;
+    if (!d.on or d.s != s or d.id != task_id or d.arg != i) return null;
+    return @intFromFloat(wl.mouse_x - d.off);
+}
+fn motion(s: *Surf, x: f32, _: f32) void {
+    if (drag == null) return aim(s);
+    const d = &drag.?;
+    if (d.s != s) return;
+    if (!d.on and @abs(x - d.from) < 7) return;
+    d.on = true;
+    defer s.redraw();
+    // The new order is not on the screen yet.
+    if (d.stale) return;
+    // It passes another when its edge is over the other's middle.
+    const l_edge = x - d.off;
+    const r_edge = l_edge + @as(f32, @floatFromInt(d.w));
+    if (d.id == task_id) {
+        if (d.arg >= tasks.buttons.len) return;
+        const own = tasks.buttons[d.arg].task;
+        // The furthest program whose middle was passed.
+        var best: ?usize = null;
+        for (0..tasks.list.len) |t| {
+            if (t == own) continue;
+            const q = span(s, t) orelse continue;
+            const m = @as(f32, @floatFromInt(q[0] + q[1])) / 2;
+            if (t < own and l_edge < m) {
+                best = t;
+                break;
+            }
+            if (t > own and r_edge > m) best = t;
+        }
+        const t = best orelse return;
+        // Which of its windows is held, to find it again in the new order.
+        const nth = d.arg - for (tasks.buttons, 0..) |b, i| {
+            if (b.task == own) break i;
+        } else 0;
+        tasks.shift(own, t, t > own);
+        var first: usize = 0;
+        for (tasks.buttons) |b| {
+            if (b.task == own) continue;
+            if (b.task < t or (b.task == t and t > own)) first += 1;
+        }
+        d.arg = first + nth;
+        d.stale = true;
+        return;
+    }
+    const own = parts[partOf(d.id) orelse return][0];
+    var after = false;
+    for (parts) |q| {
+        // The strip in the corner stays there.
+        if (std.mem.eql(u8, q[0], "showdesktop") or std.mem.eql(u8, q[0], own) or !listed(look.cfg.s.panel_right, q[0])) continue;
+        const id = std.meta.stringToEnum(Id, q[0]) orelse continue;
+        var l: i32 = std.math.maxInt(i32);
+        var r: i32 = 0;
+        var mine: i32 = 0;
+        for (s.hits.items) |h| {
+            if (h.id == @intFromEnum(id)) {
+                l = @min(l, h.r.x);
+                r = @max(r, h.r.x + h.r.w);
+            }
+            if (h.id == d.id) mine = h.r.x;
+        }
+        if (r == 0) continue;
+        const m = @as(f32, @floatFromInt(l + r)) / 2;
+        after = l > mine;
+        if (if (after) r_edge <= m else l_edge >= m) continue;
+        look.cfg.s.panel_right = reordered(look.cfg.arena.allocator(), look.cfg.s.panel_right, own, q[0], after);
+        d.stale = true;
+        // One at a time: the next move of the mouse sees the new places.
+        return;
+    }
+}
+fn reordered(a: std.mem.Allocator, list: []const u8, own: []const u8, by: []const u8, after: bool) []const u8 {
+    var o: std.ArrayList(u8) = .empty;
+    var it = std.mem.tokenizeScalar(u8, list, ' ');
+    while (it.next()) |x| {
+        if (std.mem.eql(u8, x, own)) continue;
+        const here_ = std.mem.eql(u8, x, by);
+        if (here_ and !after) o.print(a, " {s}", .{own}) catch {};
+        o.print(a, " {s}", .{x}) catch {};
+        if (here_ and after) o.print(a, " {s}", .{own}) catch {};
+    }
+    return std.mem.trimLeft(u8, o.items, " ");
+}
+/// From where to where a program's buttons go.
+fn span(s: *Surf, t: usize) ?[2]i32 {
+    var l: i32 = std.math.maxInt(i32);
+    var r: i32 = 0;
+    for (s.hits.items) |h| if (h.id == task_id and h.arg < tasks.buttons.len and tasks.buttons[h.arg].task == t) {
+        l = @min(l, h.r.x);
+        r = @max(r, h.r.x + h.r.w);
+    };
+    return if (r == 0) null else .{ l, r };
+}
+fn release(s: *Surf, b: u32, _: f32, _: f32) void {
+    if (b != c.BTN_LEFT) return;
+    const d = drag orelse return;
+    drag = null;
+    if (!d.on) return if (d.s == s) click(s, d.id, d.arg, b);
+    if (d.id == task_id) {
+        tasks.keepOrder();
+        main.save("panel.pins", look.cfg.s.panel_pins);
+    } else main.save("panel.right", look.cfg.s.panel_right);
+    s.redraw();
+}
+fn leave(s: *Surf) void {
+    hideTip();
+    if (drag) |d| if (d.s == s) {
+        drag = null;
+        s.redraw();
+    };
+}
+
+// A word about the button under the mouse
+
+var tip: ?*Surf = null;
+var tip_text: []const u8 = "";
+var tip_of: ?wl.Hit = null;
+var tip_s: ?*Surf = null;
+const tip_do: wl.Do = .{ .draw = drawTip, .closed = tipGone };
+fn tipGone(_: *Surf) void {
+    tip = null;
+}
+fn hideTip() void {
+    run.cancel(showTip, 0);
+    if (tip) |t| t.close();
+    tip = null;
+    tip_of = null;
+}
+fn aim(s: *Surf) void {
+    const h = s.hot orelse return hideTip();
+    if (tip_of) |o| if (o.id == h.id and o.arg == h.arg and tip_s == s) return;
+    hideTip();
+    tip_of = h;
+    tip_s = s;
+    run.after(500, showTip, 0);
+}
+fn showTip(_: usize) void {
+    const h = tip_of orelse return;
+    const s = tip_s orelse return;
+    // Still there, and nothing else is open.
+    for (bars.items) |b| {
+        if (b == s) break;
+    } else return;
+    if (pop.cur != null or s.dead or drag != null) return;
+    const t: []const u8 = switch (@as(Id, @enumFromInt(h.id))) {
+        .task => tasks.tip(h.arg),
+        .tray => if (h.arg < tray.items.items.len) tray.nameOf(tray.items.items[h.arg]) else "",
+        .menu => "Start menu",
+        .arrow => "Hidden icons",
+        else => if (partOf(h.id)) |i| parts[i][1] else "",
+    };
+    if (t.len == 0) return;
+    gpa.free(tip_text);
+    tip_text = gpa.dupe(u8, t[0..@min(t.len, 300)]) catch "";
+    const w = @min(420, common.text.width(tip_text, look.font() - 1, false) + 20);
+    const th = look.font() + 13;
+    const z = desk.sizeOf(s.o.out.?);
+    const x = std.math.clamp(h.r.x + @divTrunc(h.r.w - w, 2), 4, @max(4, z[0] - w - 4));
+    tip = Surf.layered(.{ .name = "den-room-tip", .do = &tip_do, .layer = c.ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, .anchor = c.ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | c.ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT, .zone = -1, .ghost = true, .still = true, .w = w, .h = th, .out = s.o.out, .margin = .{ if (top()) height() + 6 else z[1] - height() - th - 6, 0, 0, x } });
+}
+fn drawTip(s: *Surf, p: *Paint) void {
+    p.round(.{ .w = s.w, .h = s.h }, 5, look.th.line);
+    p.round((gfx.Rect{ .w = s.w, .h = s.h }).inset(1), 4, look.th.surface);
+    _ = p.text(.{ .x = 10, .w = s.w - 16, .h = s.h }, tip_text, look.font() - 1, look.th.text, .{});
 }
 fn wheel(s: *Surf, d: f32) void {
     const h = s.hot orelse return;
@@ -361,8 +682,13 @@ fn wheel(s: *Surf, d: f32) void {
     if (h.id == @intFromEnum(Id.desk)) room.send("do desktop {s}", .{if (d < 0) "previous" else "next"});
 }
 
-fn ownMenu(s: *Surf, x: i32) void {
+fn ownMenu(s: *Surf, x: i32, on: ?usize) void {
     _ = pop.fresh();
+    if (on) |i| {
+        pop.add(.{ .label = parts[i][1] });
+        for (where_names, 0..) |n, k| pop.add(.{ .label = n, .ticked = whereIs(parts[i][0]) == @as(Where, @enumFromInt(k)), .go = moveTo, .arg = i * 3 + k });
+        pop.add(.{ .label = "", .line = true });
+    }
     pop.add(.{ .label = "Panel settings", .sign = .gear, .go = openSettings, .arg = 1 });
     pop.add(.{ .label = if (top()) "Move panel to the bottom" else "Move panel to the top", .sign = .screen, .go = flip });
     pop.add(.{ .label = "", .line = true });
@@ -386,23 +712,11 @@ pub fn restart(_: usize) void {
     room.send("do restart-shell", .{});
 }
 
-var pin_arg: usize = 0;
-fn pinMenu(s: *Surf, x: i32, i: usize) void {
-    _ = pop.fresh();
-    pop.add(.{ .label = "Open", .go = pinOpen, .arg = i });
-    pop.add(.{ .label = "Remove from panel", .go = unpin, .arg = i });
-    const at = nextTo(s, x, 180);
-    pop.show(at[0], at[1], !top());
-}
-fn pinOpen(i: usize) void {
-    if (pinAt(i)) |x| openPin(x);
-}
-fn unpin(i: usize) void {
+pub fn unpin(gone_: []const u8) void {
     var o: std.ArrayList(u8) = .empty;
     defer o.deinit(gpa);
     var it = std.mem.tokenizeScalar(u8, look.cfg.s.panel_pins, ' ');
-    var k: usize = 0;
-    while (it.next()) |id| : (k += 1) if (k != i) o.print(gpa, "{s}{s}", .{ if (o.items.len > 0) " " else "", id }) catch {};
+    while (it.next()) |id| if (!std.mem.eql(u8, id, gone_)) o.print(gpa, "{s}{s}", .{ if (o.items.len > 0) " " else "", id }) catch {};
     main.save("panel.pins", o.items);
 }
 pub fn pin(id: []const u8) void {
@@ -412,7 +726,10 @@ pub fn pin(id: []const u8) void {
     if (std.mem.indexOfScalar(u8, id, ' ') != null) return;
     const v = std.fmt.allocPrint(gpa, "{s} {s}", .{ look.cfg.s.panel_pins, id }) catch return;
     defer gpa.free(v);
-    main.save("panel.pins", std.mem.trim(u8, v, " "));
+    var ar = std.heap.ArenaAllocator.init(gpa);
+    defer ar.deinit();
+    // A program that is open keeps its place.
+    main.save("panel.pins", tasks.sorted(ar.allocator(), v));
 }
 
 /// Choices for one window, from the panel or its title bar.
@@ -434,14 +751,25 @@ pub fn windowMenu(id: u32, x: i32, y: i32) void {
     pop.add(.{ .label = "", .line = true });
     for (1..room.st.desks + 1) |d| pop.add(.{ .label = std.fmt.allocPrint(a, "Desktop {d}", .{d}) catch "", .ticked = w.desk == d, .go = toDesk, .arg = @as(usize, id) * 100 + d });
     pop.add(.{ .label = "", .line = true });
-    if (apps.ofWindow(w.app)) |x_| {
-        win_app = x_.id;
+    if (tasks.pinOf(id)) |k| {
+        win_app = a.dupe(u8, k) catch "";
+        pop.add(.{ .label = "Open another", .go = openApp });
+        pop.add(.{ .label = "Remove from panel", .go = unpinApp });
+    } else if (apps.ofWindow(w.app)) |x_| {
+        win_app = a.dupe(u8, x_.id) catch "";
+        pop.add(.{ .label = "Open another", .go = openApp });
         pop.add(.{ .label = "Pin to panel", .go = pinApp });
     }
     pop.add(.{ .label = "Close", .go = mk("close"), .arg = id, .danger = true });
     pop.show(x, y, y >= 600 and !top());
 }
 var win_app: []const u8 = "";
+fn openApp(_: usize) void {
+    openPin(win_app);
+}
+fn unpinApp(_: usize) void {
+    unpin(win_app);
+}
 fn pinApp(_: usize) void {
     pin(win_app);
 }

@@ -139,6 +139,15 @@ pub const View = struct {
     pub fn barH(v: *View) i32 {
         return if (v.framed()) S.cfg.s.window_titlebar else 0;
     }
+    /// Width of the line around this window.
+    pub fn border(v: *View) i32 {
+        return if (!v.framed() or v.place == .max) 0 else S.cfg.s.window_border;
+    }
+    /// Whether this is part of the frame's line.
+    pub fn isLine(v: *View, n: *c.wlr_scene_node) bool {
+        for (v.lines) |r| if (&r.node == n) return true;
+        return false;
+    }
     pub fn output(v: *View) ?*Output {
         return S.outputAt(@floatFromInt(v.box.x + @divTrunc(v.box.width, 2)), @floatFromInt(v.box.y + @divTrunc(v.box.height, 2)));
     }
@@ -199,6 +208,14 @@ pub const View = struct {
         const t = v.barH();
         b.y += t;
         b.height -= t;
+        // A real border stays inside the space the window was given.
+        const e = v.border();
+        if (e > 1) {
+            b.x += e;
+            b.y += e;
+            b.width -= 2 * e;
+            b.height -= 2 * e;
+        }
         return b;
     }
     pub fn applyPlace(v: *View) void {
@@ -279,12 +296,18 @@ pub const View = struct {
         const h = v.box.height;
         c.wlr_scene_node_set_enabled(&v.bar.node, on);
         c.wlr_scene_node_set_enabled(&v.edge.node, on and v.place != .max);
-        for (v.lines) |r| c.wlr_scene_node_set_enabled(&r.node, on);
+        const b = v.border();
+        for (v.lines) |r| c.wlr_scene_node_set_enabled(&r.node, on and b > 0);
         if (!on) return;
         c.wlr_scene_node_set_position(&v.bar.node, 0, -t);
-        c.wlr_scene_node_set_position(&v.edge.node, -grab, -t - grab);
-        c.wlr_scene_rect_set_size(v.edge, w + 2 * grab, h + t + 2 * grab);
-        const at = [4][4]i32{ .{ -1, 0, 1, h }, .{ w, 0, 1, h }, .{ -1, h, w + 2, 1 }, .{ 0, 0, 0, 0 } };
+        c.wlr_scene_node_set_position(&v.edge.node, -grab - b, -t - grab - b);
+        c.wlr_scene_rect_set_size(v.edge, w + 2 * (grab + b), h + t + 2 * (grab + b));
+        // A thin line leaves the title bar's round corners free; a real border
+        // goes all the way round.
+        const at = if (b <= 1)
+            [4][4]i32{ .{ -1, 0, 1, h }, .{ w, 0, 1, h }, .{ -1, h, w + 2, 1 }, .{ 0, 0, 0, 0 } }
+        else
+            [4][4]i32{ .{ -b, -t, b, h + t }, .{ w, -t, b, h + t }, .{ -b, h, w + 2 * b, b }, .{ -b, -t - b, w + 2 * b, b } };
         for (v.lines, at) |r, p| {
             c.wlr_scene_node_set_position(&r.node, p[0], p[1]);
             c.wlr_scene_rect_set_size(r, p[2], p[3]);
@@ -339,7 +362,7 @@ pub const View = struct {
         } else cv.fill(.{ .x = 0, .y = 0, .w = pw, .h = ph }, th.title_idle);
         const col = if (active) th.title_text else th.title_idle_text;
         const mb = button(.minimize, w, h);
-        const size = px(@min(S.cfg.s.font_size, h - 12), scale);
+        const size = px(if (S.cfg.s.window_title_size > 0) @min(S.cfg.s.window_title_size, h - 4) else @min(S.cfg.s.font_size, h - 8), scale);
         _ = text.draw(&cv, px(12, scale), 0, ph, ti, size, col, active, px(mb.x - 20, scale));
         for ([_]Button{ .minimize, .close }) |b| {
             const u = button(b, w, h);
@@ -359,7 +382,7 @@ pub const View = struct {
                 cv.line(@floatFromInt(ix + @divTrunc(s, 5)), y, @floatFromInt(ix + s - @divTrunc(s, 5)), y, @max(1.4, 1.7 * scale), col);
             }
         }
-        corners.round(p.px, pw, ph, if (v.place == .free) px(8, scale) else 0, .{ .bottom = false });
+        corners.round(p.px, pw, ph, if (v.place == .free and v.border() <= 1) px(8, scale) else 0, .{ .bottom = false });
         p.show(v.bar);
         c.wlr_scene_buffer_set_dest_size(v.bar, w, h);
     }

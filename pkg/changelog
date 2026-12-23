@@ -1,3 +1,18 @@
+den-penthouse-room (0.1.3) unstable; urgency=low
+
+  * Settings, Sizes: every size on one page, applied at once. New: text under
+    icons, panel icons, tray icons, start menu icons and text, window border
+    and title text, Alt+Tab pictures and every pop-up.
+  * Smaller sizes to start with.
+  * Windows of one program share a button with its pin. Names on the buttons
+    or a button for each window are a choice.
+  * Buttons on the panel can be dragged into any order and lined up left or
+    centre.
+  * Icons by the clock, the clock too: on the panel, behind an arrow or off.
+  * A show desktop strip in the corner of the panel.
+
+ -- Tony G <Wolf-G88@users.noreply.github.com>  Wed, 23 Dec 2026 04:00:00 +0000
+
 den-penthouse-room (0.1.2) unstable; urgency=low
 
   * Drag the edge of a widget, the panel or the start menu to resize it.

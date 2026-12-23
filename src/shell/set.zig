@@ -19,9 +19,10 @@ const gpa = std.heap.c_allocator;
 
 pub var gone = false;
 var win: *Surf = undefined;
-const Page = enum { look, desktop, panel, fonts, colours, screens, input, shortcuts, programs, login, about };
+const Page = enum { look, sizes, desktop, panel, fonts, colours, screens, input, shortcuts, programs, login, about };
 const names = [_]struct { Page, []const u8, look.Sign }{
-    .{ .look, "Look", .paw },            .{ .colours, "Colours", .moon },   .{ .fonts, "Fonts and icons", .clipboard },
+    .{ .look, "Look", .paw },            .{ .sizes, "Sizes", .screen },
+    .{ .colours, "Colours", .moon },   .{ .fonts, "Fonts and icons", .clipboard },
     .{ .desktop, "Desktop", .screen },   .{ .panel, "Panel", .terminal },   .{ .screens, "Screens", .screen },
     .{ .input, "Keyboard, mouse", .mic }, .{ .shortcuts, "Shortcuts", .gear }, .{ .programs, "Programs", .globe },
     .{ .login, "Login", .lock },         .{ .about, "About", .bell },
@@ -111,6 +112,30 @@ fn toggle(s: []const u8, k: []const u8, on: bool) void {
         P.round(r.inset(1), 12, if (on) look.th.accent_deep else look.th.raised);
         P.round(.{ .x = if (on) r.x + 29 else r.x + 4, .y = r.y + 4, .w = 18, .h = 18 }, 9, if (on) look.th.accent_text else look.th.dim);
     }
+    Y += 40;
+}
+const scales = [_]f32{ 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3 };
+fn scaleChips(x: *i32, o: room.Screen, want: []const u8) void {
+    for (scales) |k| chip(x, CX, print("{d:.0}%", .{k * 100}), @abs(o.scale - k) < 0.01, .{ .set = .{ print("screen.{s}", .{o.name}), screenWith(want, "scale", print("{d}", .{k})) } });
+}
+/// Like `step`, for a size that is 0 while it follows something else.
+fn stepAuto(s: []const u8, comptime f: []const u8, by: i32, now: i32) void {
+    const own = @field(look.cfg.s, f) > 0;
+    const k = comptime conf.keyName(f);
+    label(s);
+    button(.{ .x = CX, .y = Y + 2, .w = 34, .h = 30 }, "-", false, .{ .set = .{ k, print("{d}", .{@max(8, now - by)}) } });
+    if (seen(34)) _ = P.text(.{ .x = CX + 38, .y = Y, .w = 84, .h = 34 }, print("{d}", .{now}), look.font(), look.th.text, .{ .center = true, .bold = true });
+    button(.{ .x = CX + 126, .y = Y + 2, .w = 34, .h = 30 }, "+", false, .{ .set = .{ k, print("{d}", .{now + by}) } });
+    var x: i32 = CX + 172;
+    chip(&x, x, "Follow the panel", !own, .{ .set = .{ k, "0" } });
+    Y += 40;
+}
+/// Two buttons around a value that is not in room.conf.
+fn stepCall(s: []const u8, shown: []const u8, f: *const fn (usize) void, arg: usize) void {
+    label(s);
+    button(.{ .x = CX, .y = Y + 2, .w = 34, .h = 30 }, "-", false, .{ .call = .{ .f = f, .arg = arg * 2 } });
+    if (seen(34)) _ = P.text(.{ .x = CX + 38, .y = Y, .w = 84, .h = 34 }, shown, look.font(), look.th.text, .{ .center = true, .bold = true });
+    button(.{ .x = CX + 126, .y = Y + 2, .w = 34, .h = 30 }, "+", false, .{ .call = .{ .f = f, .arg = arg * 2 + 1 } });
     Y += 40;
 }
 const Choice = struct { []const u8, []const u8 };
@@ -359,7 +384,51 @@ const pages = struct {
         chip(&x, X, "Automatic", s.cursor_theme.len == 0, .{ .set = .{ "cursor.theme", "" } });
         for (cursor_list.?) |f| chip(&x, X, f, std.mem.eql(u8, f, s.cursor_theme), .{ .set = .{ "cursor.theme", f } });
         Y += 40;
-        note("A new pointer shows after the next login.");
+        note("Programs that are open may keep their old pointer until they start again.");
+    }
+    pub fn sizes() void {
+        const s = &lk.cfg.s;
+        heading("Everything at once");
+        for (room.st.screens.items) |o| {
+            label(if (room.st.screens.items.len > 1) o.name else "Scaling");
+            var x: i32 = CX;
+            scaleChips(&x, o, screenLine(o.name));
+            Y += 40;
+        }
+        step("Text", "font_size", 1, "");
+        heading("Desktop icons");
+        step("Icons", "desktop_icon_size", 4, "");
+        step("Text under them", "desktop_label_size", 1, "");
+        step("Space between", "desktop_icon_space", 4, "");
+        heading("Panel");
+        step("Height", "panel_size", 2, "");
+        stepAuto("Icons", "panel_icon_size", 2, pnl.iconSize(s.panel_size));
+        stepAuto("Tray icons", "tray_icon_size", 2, pnl.traySize(s.panel_size));
+        heading("Start menu");
+        const m = dsk.keptSize("menu") orelse [2]i32{ mnu.W, mnu.H };
+        stepCall("Width", print("{d}", .{m[0]}), growMenu, 0);
+        stepCall("Height", print("{d}", .{m[1]}), growMenu, 1);
+        step("Icons", "menu_icon_size", 2, "");
+        step("Text", "menu_font_size", 1, "");
+        heading("Widgets");
+        for (dsk.all_widgets, widget_names, 0..) |w, l, i| if (dsk.hasWidget(w)) {
+            const z = dsk.keptSize(w) orelse [2]i32{ dsk.usual_width, 0 };
+            stepCall(l, print("{d}%", .{@divTrunc(z[0] * 100 + dsk.usual_width / 2, dsk.usual_width)}), growWidget, i);
+        };
+        note("Each widget can also be dragged by its edges.");
+        heading("Windows");
+        step("Title bar", "window_titlebar", 2, "");
+        step("Title text", "window_title_size", 1, " (0: usual)");
+        step("Border", "window_border", 1, "");
+        step("Alt+Tab pictures", "switcher_size", 10, "%");
+        heading("Pop-ups");
+        step("All of them", "popup_size", 10, "%");
+        for (pop.names, 0..) |n, i| stepCall(n[1], print("{d}%", .{dsk.keptZoom(n[0])}), growPopup, i);
+        note("Most of them can also be dragged by their edges.");
+        heading("Mouse pointer");
+        step("Size", "cursor_size", 4, "");
+        button(.{ .x = X, .y = Y + 6, .w = 260, .h = 32 }, "Back to the usual sizes", false, .{ .call = .{ .f = usualSizes, .arg = 0 } });
+        Y += 50;
     }
     pub fn desktop() void {
         const s = &lk.cfg.s;
@@ -390,14 +459,35 @@ const pages = struct {
         var x: i32 = CX;
         for (parts_left, 0..) |w, i| chip(&x, CX, comptime_nice(w), listed(s.panel_left, w), .{ .call = .{ .f = flipLeft, .arg = i } });
         Y += 44;
-        label("On the right");
-        x = CX;
-        for (parts_right, 0..) |w, i| chip(&x, CX, comptime_nice(w), listed(s.panel_right, w), .{ .call = .{ .f = flipRight, .arg = i } });
-        Y += 44;
+        heading("Programs and windows");
+        choice("Buttons", "panel.buttons", @tagName(s.panel_buttons), &.{ .{ "One per program", "icons" }, .{ "One per program, with names", "names" }, .{ "One per window", "separate" } });
+        choice("Line them up", "panel.align", @tagName(s.panel_align), &.{ .{ "Left", "left" }, .{ "Centre", "center" } });
+        note("Drag the buttons on the panel into any order. To pin a program, right-click its button or its name in the start menu.");
+        heading("Icons by the clock");
+        for (pnl.parts, 0..) |q, i| {
+            label(q[1]);
+            x = CX;
+            for (pnl.where_names, 0..) |n, k| chip(&x, CX, n, pnl.whereIs(q[0]) == @as(pnl.Where, @enumFromInt(k)), .{ .call = .{ .f = pnl.moveTo, .arg = i * 3 + k } });
+            Y += 40;
+        }
+        const kn = tray.known();
+        defer gpa.free(kn);
+        tray_known = A().dupe(u8, kn) catch "";
+        var it = std.mem.tokenizeScalar(u8, tray_known, ';');
+        var i: usize = 0;
+        while (it.next()) |n| : (i += 1) {
+            if (i == 0) heading("Icons of single programs");
+            label(n);
+            x = CX;
+            for (pnl.where_names, 0..) |w, k| chip(&x, CX, w, tray.whereName(n) == @as(pnl.Where, @enumFromInt(k)), .{ .call = .{ .f = moveTray, .arg = i * 3 + k } });
+            Y += 40;
+        }
+        note("Drag the icons on the panel to change their order. A right-click on the desktop's own ones has these choices too.");
+        heading("As text");
         field("Order on the left", "panel.left", s.panel_left, "", setField);
         field("Order on the right", "panel.right", s.panel_right, "", setField);
+        field("Behind the arrow", "panel.hidden", s.panel_hidden, "nothing", setField);
         field("Pinned programs", "panel.pins", s.panel_pins, "files terminal browser settings", setField);
-        note("To pin a program, right-click it in the start menu.");
     }
     pub fn screens() void {
         const s = &lk.cfg.s;
@@ -408,7 +498,7 @@ const pages = struct {
             if (screenLine(o.name).len > 0) note(print("In use: {s}", .{want}));
             label("Scaling");
             var x: i32 = CX;
-            for ([_]f32{ 1, 1.25, 1.5, 1.75, 2, 2.5, 3 }) |k| chip(&x, CX, print("{d}%", .{k * 100}), @abs(o.scale - k) < 0.01, .{ .set = .{ print("screen.{s}", .{o.name}), screenWith(want, "scale", print("{d}", .{k})) } });
+            scaleChips(&x, o, want);
             Y += 40;
             if (o.modes.len > 0) {
                 label("Resolution");
@@ -529,6 +619,9 @@ const pages = struct {
 };
 // The page functions share names with these.
 const lk = look;
+const dsk0 = desk;
+const pnl = @import("panel.zig");
+const mnu = @import("menu.zig");
 const dsk = desk;
 fn set_login() Login {
     return login;
@@ -551,7 +644,13 @@ fn comptime_nice(w: []const u8) []const u8 {
     return o;
 }
 const parts_left = [_][]const u8{ "menu", "desktops", "pins", "windows" };
-const parts_right = [_][]const u8{ "cpu", "memory", "speed", "tray", "sound", "network", "battery", "clipboard", "bell", "clock" };
+const tray = @import("tray.zig");
+var tray_known: []const u8 = "";
+fn moveTray(v: usize) void {
+    var it = std.mem.tokenizeScalar(u8, tray_known, ';');
+    var i: usize = 0;
+    while (it.next()) |n| : (i += 1) if (i == v / 3) return tray.setWhere(n, @enumFromInt(v % 3));
+}
 fn listed(list: []const u8, w: []const u8) bool {
     var it = std.mem.tokenizeScalar(u8, list, ' ');
     while (it.next()) |x| if (std.mem.eql(u8, x, w)) return true;
@@ -580,9 +679,6 @@ fn flip(k: []const u8, cur: []const u8, parts: []const []const u8, i: usize) voi
 fn flipLeft(i: usize) void {
     flip("panel.left", look.cfg.s.panel_left, &parts_left, i);
 }
-fn flipRight(i: usize) void {
-    flip("panel.right", look.cfg.s.panel_right, &parts_right, i);
-}
 fn flipWidget(i: usize) void {
     desk.toggleWidget(desk.all_widgets[i]);
 }
@@ -597,6 +693,31 @@ fn openFolder(_: usize) void {
     const p = conf.path(gpa, "");
     defer gpa.free(p);
     desk.openDir(p);
+}
+const widget_names = [_][]const u8{ "Clock", "System", "Processor cores", "Memory", "Disk", "Network" };
+fn growMenu(i: usize) void {
+    var m = dsk0.keptSize("menu") orelse [2]i32{ mnu.W, mnu.H };
+    const by: i32 = if (i & 1 == 1) 20 else -20;
+    m[i / 2] = std.math.clamp(m[i / 2] + by, if (i < 2) @as(i32, 400) else 300, 4000);
+    dsk0.keepSize("menu", m[0], m[1]);
+}
+fn growPopup(i: usize) void {
+    const n = pop.names[i / 2][0];
+    dsk0.keepZoom(n, dsk0.keptZoom(n) + if (i & 1 == 1) @as(i32, 10) else -10);
+    room.send("do resize-widget popup", .{});
+}
+fn usualSizes(_: usize) void {
+    inline for (.{ "font_size", "desktop_icon_size", "desktop_label_size", "desktop_icon_space", "panel_size", "panel_icon_size", "tray_icon_size", "menu_icon_size", "menu_font_size", "window_titlebar", "window_title_size", "window_border", "switcher_size", "popup_size", "cursor_size" }) |f| conf.set("room.conf", comptime conf.keyName(f), null) catch {};
+    dsk0.usualSizes();
+    room.send("do resize-widget all", .{});
+}
+fn growWidget(i: usize) void {
+    room.send("do resize-widget {s} {s}", .{ dsk0.all_widgets[i / 2], if (i & 1 == 1) "10" else "-10" });
+    // The shell writes the new size down.
+    run.after(150, again, 0);
+}
+fn again(_: usize) void {
+    redraw();
 }
 fn setTime(k: []const u8, v: []const u8) void {
     if (conf.clock(v) == null) return say("\"{s}\" is not a time like 20:30", .{v});

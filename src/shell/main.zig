@@ -126,12 +126,22 @@ fn reload(_: usize) void {
         const moved = a.panel_size != b.panel_size or a.panel_side != b.panel_side;
         if (moved) panel.rebuild();
         if (moved or all or wall or a.desktop_icons != b.desktop_icons or !eql(u8, a.desktop_widgets, b.desktop_widgets)) desk.rebuild(all or wall);
-        if (a.desktop_icon_size != b.desktop_icon_size) desk.sizeIcons();
+        if (a.popup_size != b.popup_size) wl.rezoom();
+        if (a.desktop_icon_size != b.desktop_icon_size or a.desktop_label_size != b.desktop_label_size or a.desktop_icon_space != b.desktop_icon_space) desk.sizeIcons();
         panel.redraw();
         desk.tick(true);
         if (pop.cur) |s| s.redraw();
     }
     old.deinit();
+}
+
+fn zooms(name: []const u8) bool {
+    if (!std.mem.startsWith(u8, name, "den-room-")) return false;
+    for (pop.names) |n| if (std.mem.eql(u8, n[0], name[9..])) return true;
+    return false;
+}
+fn zoomed(s: *wl.Surf) void {
+    desk.keepZoom(s.o.name[9..], wl.times(100, s.o.zoom));
 }
 
 fn greet(_: usize) void {
@@ -196,6 +206,13 @@ fn onDo(line: []const u8) void {
     if (eql(u8, verb, "microphone")) quick.micMute();
     if (eql(u8, verb, "brightness")) quick.brightAct(rest);
     if (eql(u8, verb, "media")) run.spawn(if (eql(u8, rest, "next")) "playerctl next" else if (eql(u8, rest, "previous")) "playerctl previous" else "playerctl play-pause");
+    if (eql(u8, verb, "resize-widget")) {
+        // Also sent after a pop-up got a new size.
+        wl.rezoom();
+        const n = it.next() orelse return;
+        const by = it.next() orelse return desk.place();
+        desk.growWidget(n, std.fmt.parseInt(i32, by, 10) catch return);
+    }
     if (eql(u8, verb, "icon-size")) desk.stepIcons(eql(u8, rest, "up"));
     if (eql(u8, verb, "power")) @import("power.zig").open();
     if (eql(u8, verb, "window-menu")) panel.windowMenu(std.fmt.parseInt(u32, rest, 10) catch return, room.at_x, room.at_y);
@@ -230,7 +247,7 @@ fn numbers(_: usize) void {
     run.after(2000, numbers, 0);
 }
 fn has(w: []const u8) bool {
-    return std.mem.indexOf(u8, look.cfg.s.panel_right, w) != null or std.mem.indexOf(u8, look.cfg.s.panel_left, w) != null;
+    return std.mem.indexOf(u8, look.cfg.s.panel_hidden, w) != null or std.mem.indexOf(u8, look.cfg.s.panel_right, w) != null or std.mem.indexOf(u8, look.cfg.s.panel_left, w) != null;
 }
 
 pub fn main() !u8 {
@@ -247,6 +264,10 @@ pub fn main() !u8 {
     room.on_change = onChange;
     room.on_do = onDo;
     room.on_at = onAt;
+    wl.zoom = desk.zoomOf;
+    wl.zooms = zooms;
+    wl.zoomed = zoomed;
+    wl.screen = desk.sizeOf;
     try wl.connect(onScreens);
     if (wl.layer_shell == null) return error.NotDenRoom;
     room.connect() catch |e| if (!settings_only) return e;
@@ -270,6 +291,7 @@ pub fn main() !u8 {
             bus.session.work();
         }
         clip.init();
+        @import("tasks.zig").init();
         quick.init();
         agent.init();
         watch_desk = watchDir(desk.userDir("DESKTOP"));
