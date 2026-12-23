@@ -49,10 +49,16 @@ static void ph_put(void *c, void *d, int n) {
     }
     memcpy(b->p + b->n, d, n); b->n += n;
 }
-// Opaque pictures become JPEG, ones with transparency PNG.
-unsigned char *ph_encode(const unsigned char *rgba, int w, int h, int alpha, int *n) {
+// A screenshot: 0 for PNG, 1 for JPEG, 2 for BMP.
+unsigned char *ph_picture(const unsigned char *rgba, int w, int h, int kind, int *n) {
+    unsigned char *rgb = malloc((size_t)w * h * 3);
+    if (!rgb) return 0;
+    for (size_t i = 0; i < (size_t)w * h; i++) memcpy(rgb + i * 3, rgba + i * 4, 3);
     ph_buf b = {0};
-    int ok = alpha ? stbi_write_png_to_func(ph_put, &b, w, h, 4, rgba, w * 4) : stbi_write_jpg_to_func(ph_put, &b, w, h, 4, rgba, 85);
+    int ok = kind == 1 ? stbi_write_jpg_to_func(ph_put, &b, w, h, 3, rgb, 92)
+        : kind == 2 ? stbi_write_bmp_to_func(ph_put, &b, w, h, 3, rgb)
+        : stbi_write_png_to_func(ph_put, &b, w, h, 3, rgb, w * 3);
+    free(rgb);
     if (!ok) { free(b.p); return 0; }
     *n = b.n;
     return b.p;

@@ -403,7 +403,8 @@ const pages = struct {
         heading("Panel");
         step("Height", "panel_size", 2, "");
         stepAuto("Icons", "panel_icon_size", 2, pnl.iconSize(s.panel_size));
-        stepAuto("Tray icons", "tray_icon_size", 2, pnl.traySize(s.panel_size));
+        stepAuto("Icons by the clock", "tray_icon_size", 2, pnl.traySize(s.panel_size));
+        step("Space between those", "tray_icon_space", 2, "");
         heading("Start menu");
         const m = dsk.keptSize("menu") orelse [2]i32{ mnu.W, mnu.H };
         stepCall("Width", print("{d}", .{m[0]}), growMenu, 0);
@@ -449,6 +450,11 @@ const pages = struct {
         step("Title bar height", "window_titlebar", 2, "");
         toggle("24 hour clock", "clock.24h", s.clock_24h);
         toggle("Remember copied text", "clipboard.history", s.clipboard_history);
+        heading("Screenshots");
+        toggle("Ask where to save", "screenshot.ask", s.screenshot_ask);
+        field("Folder", "screenshot.folder", s.screenshot_folder, "Screenshots, in your Pictures folder", setField);
+        choice("Format", "screenshot.format", @tagName(s.screenshot_format), &.{ .{ "PNG", "png" }, .{ "JPEG", "jpeg" }, .{ "BMP", "bmp" } });
+        note("Each screenshot is copied as well, so it can be pasted right away.");
     }
     pub fn panel() void {
         const s = &lk.cfg.s;
@@ -464,6 +470,10 @@ const pages = struct {
         choice("Line them up", "panel.align", @tagName(s.panel_align), &.{ .{ "Left", "left" }, .{ "Centre", "center" } });
         note("Drag the buttons on the panel into any order. To pin a program, right-click its button or its name in the start menu.");
         heading("Icons by the clock");
+        note("Drag an icon onto the small arrow to put it away, and out of the arrow's window to have it on the panel.");
+        stepAuto("Size", "tray_icon_size", 2, pnl.traySize(s.panel_size));
+        step("Space between them", "tray_icon_space", 2, "");
+        toggle("Battery percentage", "battery.percent", s.battery_percent);
         for (pnl.parts, 0..) |q, i| {
             label(q[1]);
             x = CX;
@@ -707,7 +717,7 @@ fn growPopup(i: usize) void {
     room.send("do resize-widget popup", .{});
 }
 fn usualSizes(_: usize) void {
-    inline for (.{ "font_size", "desktop_icon_size", "desktop_label_size", "desktop_icon_space", "panel_size", "panel_icon_size", "tray_icon_size", "menu_icon_size", "menu_font_size", "window_titlebar", "window_title_size", "window_border", "switcher_size", "popup_size", "cursor_size" }) |f| conf.set("room.conf", comptime conf.keyName(f), null) catch {};
+    inline for (.{ "font_size", "desktop_icon_size", "desktop_label_size", "desktop_icon_space", "panel_size", "panel_icon_size", "tray_icon_size", "tray_icon_space", "menu_icon_size", "menu_font_size", "window_titlebar", "window_title_size", "window_border", "switcher_size", "popup_size", "cursor_size" }) |f| conf.set("room.conf", comptime conf.keyName(f), null) catch {};
     dsk0.usualSizes();
     room.send("do resize-widget all", .{});
 }

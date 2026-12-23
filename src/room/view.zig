@@ -430,6 +430,9 @@ pub const View = struct {
             v.layoutFrame();
             v.refresh();
             c.wlr_scene_node_raise_to_top(&v.tree.node);
+            // The picture that follows the mouse while something is dragged
+            // must not hide from the drop what lies under it.
+            if (c.wlr_xwayland_surface_has_window_type(v.kind.x11, c.WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DND)) c.wlr_scene_node_for_each_buffer(&v.tree.node, unseen, null);
             if (c.wlr_xwayland_surface_override_redirect_wants_focus(v.kind.x11)) input.keyboardTo(v.surface());
             input.refreshPointer();
             return;
@@ -630,6 +633,12 @@ pub const View = struct {
     }
 };
 
+fn unseen(b: [*c]c.wlr_scene_buffer, _: c_int, _: c_int, _: ?*anyopaque) callconv(.c) void {
+    b.*.point_accepts_input = noInput;
+}
+fn noInput(_: [*c]c.wlr_scene_buffer, _: [*c]f64, _: [*c]f64) callconv(.c) bool {
+    return false;
+}
 fn clamp16(v: i32) i16 {
     return @intCast(std.math.clamp(v, -32000, 32000));
 }

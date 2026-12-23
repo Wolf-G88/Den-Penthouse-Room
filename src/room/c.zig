@@ -67,6 +67,11 @@ pub const c = @cImport({
     @cInclude("wlr/types/wlr_linux_dmabuf_v1.h");
     @cInclude("wlr/types/wlr_linux_drm_syncobj_v1.h");
     @cInclude("wlr/types/wlr_shm.h");
+    @cInclude("wlr/types/wlr_drm_lease_v1.h");
+    @cInclude("wlr/types/wlr_pointer_gestures_v1.h");
+    @cInclude("wlr/types/wlr_xdg_foreign_registry.h");
+    @cInclude("wlr/types/wlr_xdg_foreign_v1.h");
+    @cInclude("wlr/types/wlr_xdg_foreign_v2.h");
     @cInclude("wlr/render/gles2.h");
     @cInclude("wlr/util/log.h");
     @cInclude("wlr/xwayland.h");

@@ -143,6 +143,11 @@ fn start() !void {
     _ = c.wlr_ext_image_copy_capture_manager_v1_create(S.display, 1);
     _ = c.wlr_ext_output_image_capture_source_manager_v1_create(S.display, 1);
 
+    // File dialogs from the portal stay on top of the program that asked.
+    const foreign = c.wlr_xdg_foreign_registry_create(S.display);
+    _ = c.wlr_xdg_foreign_v1_create(S.display, foreign);
+    _ = c.wlr_xdg_foreign_v2_create(S.display, foreign);
+
     S.layout = c.wlr_output_layout_create(S.display);
     _ = c.wlr_xdg_output_manager_v1_create(S.display, S.layout);
     S.scene = c.wlr_scene_create();
@@ -176,6 +181,7 @@ fn start() !void {
     view.init();
     lock.init();
     input.init();
+    @import("gesture.zig").init();
 
     const sock = c.wl_display_add_socket_auto(S.display) orelse return fail("XDG_RUNTIME_DIR is not usable.");
     if (S.cfg.s.apps_xwayland) {

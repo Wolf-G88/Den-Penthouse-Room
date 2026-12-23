@@ -1,3 +1,18 @@
+den-penthouse-room (0.1.4) unstable; urgency=low
+
+  * Files and text can be copied and dragged between X11 and Wayland programs,
+    such as from Den Penthouse into a browser. What was copied can still be
+    pasted after its program has closed.
+  * More of what Wayland programs ask for: windows that belong to another
+    program's window, touchpad gestures, VR headsets.
+  * A screenshot asks for its name, format (PNG, JPEG, BMP) and folder.
+    Settings, Desktop can switch that off.
+  * Icons by the clock are closer together, and those of programs start behind
+    the arrow. Drag icons onto the arrow and back out. The space between them
+    and the battery percentage are settings.
+
+ -- Wolf Tech <Wolf-G88@users.noreply.github.com>  Wed, 23 Dec 2026 03:20:00 +0000
+
 den-penthouse-room (0.1.3) unstable; urgency=low
 
   * Settings, Sizes: every size on one page, applied at once. New: text under

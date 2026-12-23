@@ -256,6 +256,7 @@ fn icon(p: *Paint, t: Task, x: i32, y: i32, z: i32) void {
     if (t.pinned) return panel.pinIcon(p, t.key, x, y, z);
     const w = room.window(if (t.wins.items.len > 0) t.wins.items[0] else return) orelse return;
     const app = apps.ofWindow(w.app);
+    if (std.mem.eql(u8, w.app, "den-room-screenshot")) return look.sign(p, .camera, x, y, z, look.th.accent);
     if (std.mem.eql(u8, w.app, "den-room-settings")) return look.sign(p, .gear, x, y, z, look.th.accent);
     apps.drawIcon(p, if (app) |v| v.icon else w.app, if (app) |v| v.name else w.title, x, y, z);
 }

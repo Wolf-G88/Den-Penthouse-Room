@@ -100,9 +100,9 @@ pub const task_id = @intFromEnum(Id.task);
 
 /// What can stand at the right end, in its usual order, and its name.
 pub const parts = [_][2][]const u8{
-    .{ "cpu", "Processor bars" }, .{ "memory", "Memory bar" }, .{ "speed", "Network speed" }, .{ "tray", "Icons of programs" },
-    .{ "sound", "Sound" },        .{ "network", "Network" },   .{ "battery", "Battery" },    .{ "clipboard", "Clipboard" },
-    .{ "bell", "Notifications" }, .{ "clock", "Clock" },       .{ "showdesktop", "Show desktop" },
+    .{ "tray", "Icons of programs" }, .{ "clipboard", "Clipboard" }, .{ "cpu", "Processor bars" }, .{ "memory", "Memory bar" },
+    .{ "speed", "Network speed" },    .{ "network", "Network" },     .{ "sound", "Sound" },        .{ "battery", "Battery" },
+    .{ "clock", "Clock" },            .{ "bell", "Notifications" },  .{ "showdesktop", "Show desktop" },
 };
 pub const Where = enum { bar, hidden, off };
 pub const where_names = [_][]const u8{ "On the panel", "Behind the arrow", "Off" };
@@ -170,14 +170,15 @@ pub fn draw(s: *Surf, p: *Paint) void {
     while (it.next()) |name| rx -= piece(s, p, name, rx, h, true, 0);
     // Icons of programs the user wants here although the rest is not.
     if (!listed(right, "tray")) rx -= piece(s, p, "tray", rx, h, true, 0);
-    if (anyHidden()) rx -= piece(s, p, "arrow", rx, h, true, 0);
+    // It also shows while something is dragged that could go there.
+    if (anyHidden() or (if (drag) |d| d.on and d.id != task_id else false)) rx -= piece(s, p, "arrow", rx, h, true, 0);
     var x: i32 = 4;
     var jt = std.mem.tokenizeScalar(u8, look.cfg.s.panel_left, ' ');
     while (jt.next()) |name| x += piece(s, p, name, x, h, false, rx - 8);
 }
 fn anyHidden() bool {
     var it = std.mem.tokenizeScalar(u8, look.cfg.s.panel_hidden, ' ');
-    while (it.next()) |n| if (!std.mem.eql(u8, n, "tray") and wide(n, height()) > 0) return true;
+    while (it.next()) |n| if (!std.mem.eql(u8, n, "tray") and whereIs(n) == .hidden and wide(n, height()) > 0) return true;
     for (tray.items.items) |t| if (tray.where(t) == .hidden) return true;
     return false;
 }
@@ -186,7 +187,6 @@ fn anyHidden() bool {
 fn wide(name: []const u8, h: i32) i32 {
     const eql = std.mem.eql;
     const fs = textSize(h);
-    const small = traySize(h);
     const tw = common.text.width;
     if (eql(u8, name, "clock")) {
         var b1: [32]u8 = undefined;
@@ -199,47 +199,178 @@ fn wide(name: []const u8, h: i32) i32 {
     }
     if (eql(u8, name, "memory")) return 25;
     if (eql(u8, name, "speed")) return 92;
-    if (eql(u8, name, "battery")) return if (sys.battery == null) 0 else small + 12 + tw("100%", fs - 2, false);
+    if (eql(u8, name, "battery")) return if (sys.battery == null) 0 else slotOf(h) + if (look.cfg.s.battery_percent) tw("100%", fs - 2, false) + 2 else 0;
     if (eql(u8, name, "showdesktop")) return 12;
-    for ([_][]const u8{ "arrow", "sound", "network", "clipboard", "bell" }) |x| if (eql(u8, x, name)) return small + 12;
+    for ([_][]const u8{ "arrow", "sound", "network", "clipboard", "bell" }) |x| if (eql(u8, x, name)) return slotOf(h);
     return 0;
 }
 
 // Behind the arrow
 
-const strip_do: wl.Do = .{ .draw = drawStrip, .act = act, .wheel = wheel, .key = keyStrip, .closed = pop.gone };
+const strip_do: wl.Do = .{ .draw = drawStrip, .act = act, .motion = stripMotion, .release = stripRelease, .leave = stripLeave, .wheel = wheel, .key = keyStrip, .closed = stripGone };
+const edge = 6;
+/// Icons in rows of this many, like a small box of them.
+const across = 5;
+const Cell = struct { name: []const u8, item: usize = 0, x: i32, y: i32, w: i32 };
+var cells: [64]Cell = undefined;
+fn cellSize() i32 {
+    return @max(@max(40, height()), slotOf(height()));
+}
+/// Works out where everything hidden goes; returns the size of it all.
+fn lay() struct { []Cell, i32, i32 } {
+    const z = cellSize();
+    var n: usize = 0;
+    var x: i32 = 0;
+    var y: i32 = 0;
+    var most: i32 = 1;
+    const add = struct {
+        fn f(k: *usize, px: *i32, py: *i32, m: *i32, name: []const u8, item: usize, want: i32) void {
+            if (k.* == cells.len) return;
+            // Wide ones, like the clock, take more than one place.
+            const places = std.math.clamp(@divTrunc(want + cellSize() - 1, cellSize()), 1, across);
+            if (px.* + places > across) {
+                px.* = 0;
+                py.* += 1;
+            }
+            cells[k.*] = .{ .name = name, .item = item, .x = px.*, .y = py.*, .w = places };
+            k.* += 1;
+            px.* += places;
+            m.* = @max(m.*, px.*);
+        }
+    }.f;
+    for (tray.items.items, 0..) |t, i| if (tray.where(t) == .hidden) add(&n, &x, &y, &most, "tray", i, z);
+    var it = std.mem.tokenizeScalar(u8, look.cfg.s.panel_hidden, ' ');
+    while (it.next()) |q| if (!std.mem.eql(u8, q, "tray") and whereIs(q) == .hidden) {
+        const w = wide(q, z);
+        if (w > 0) add(&n, &x, &y, &most, q, 0, w);
+    };
+    return .{ cells[0..n], most * z + 2 * edge, (y + 1) * z + 2 * edge };
+}
 fn openStrip(s: *Surf, mx: i32) void {
-    const h = @max(40, height());
-    const w = @max(40, strip(null, null, h) + 12);
-    const at = nextTo(s, mx, wl.times(w, wl.zoom("den-room-hidden")));
-    _ = pop.open(.{ .name = "den-room-hidden", .do = &strip_do, .w = w, .h = h, .out = s.o.out }, at[0], at[1]);
+    const l = lay();
+    const at = nextTo(s, mx, wl.times(l[1], wl.zoom("den-room-hidden")));
+    _ = pop.open(.{ .name = "den-room-hidden", .do = &strip_do, .w = l[1], .h = l[2], .out = s.o.out }, at[0], if (top()) at[1] else at[1] - height() - 6 - wl.times(l[2], wl.zoom("den-room-hidden")));
 }
 fn keyStrip(_: *Surf, k: wl.Key) void {
     if (k.sym == c.XKB_KEY_Escape) pop.close();
 }
+fn stripGone(s: *Surf) void {
+    if (drag) |d| if (d.s == s) dropHeld();
+    pop.gone(s);
+}
 fn drawStrip(s: *Surf, p: *Paint) void {
     p.round(.{ .w = s.w, .h = s.h }, 8, look.th.accent_deep);
     p.round((gfx.Rect{ .w = s.w, .h = s.h }).inset(1), 7, look.th.panel);
-    _ = strip(s, p, s.h);
+    const l = lay();
+    // A program came or went while this was open.
+    if (l[1] != s.o.w or l[2] != s.o.h) s.resize(l[1], l[2]);
+    const z = cellSize();
+    for (l[0]) |q| {
+        const y = edge + q.y * z;
+        if (p.n(y + z) > p.cv.h) break;
+        // Each row is a small panel of its own, so its parts draw as on it.
+        var row = p.*;
+        row.h = z;
+        row.cv = gfx.Canvas.init(p.cv.px[@intCast(p.n(y) * p.cv.w)..], p.cv.w, p.n(y + z) - p.n(y));
+        const before = s.hits.items.len;
+        const left = edge + q.x * z;
+        const w = q.w * z;
+        const r: gfx.Rect = .{ .x = left, .y = 0, .w = w, .h = z };
+        const id: ?Id = std.meta.stringToEnum(Id, q.name);
+        // The whole place can be pressed, not only the icon in it.
+        if (id) |k| if (s.hit(r, @intFromEnum(k), q.item)) look.lit(&row, r.inset(2), false);
+        const under = s.hits.items.len;
+        if (std.mem.eql(u8, q.name, "tray")) {
+            const iz = traySize(height());
+            tray.draw(&row, tray.items.items[q.item], left + @divTrunc(w - iz, 2), @divTrunc(z - iz, 2), iz);
+        } else _ = piece(s, &row, q.name, left + @divTrunc(w - wide(q.name, z), 2), z, false, 0);
+        s.hits.shrinkRetainingCapacity(under);
+        for (s.hits.items[before..]) |*h| h.r.y += y;
+    }
 }
-/// Draws what is hidden, or only says how wide it is.
-fn strip(s: ?*Surf, p: ?*Paint, h: i32) i32 {
-    var x: i32 = 0;
-    var it = std.mem.tokenizeScalar(u8, look.cfg.s.panel_hidden, ' ');
-    while (it.next()) |n| if (!std.mem.eql(u8, n, "tray")) {
-        x += if (p) |q| piece(s.?, q, n, x + 6, h, false, 0) else wide(n, h);
-    };
-    for (tray.items.items, 0..) |t, i| if (tray.where(t) == .hidden) {
-        if (p) |q| trayIcon(s.?, q, t, i, x + 6, h);
-        x += traySize(h) + 12;
-    };
-    return x;
+fn stripMotion(s: *Surf, x: f32, y: f32) void {
+    if (drag == null) return aim(s);
+    const d = &drag.?;
+    if (d.s != s) return;
+    if (!d.on and @abs(x - d.from) < 7 and @abs(y - d.from_y) < 7) return;
+    if (!d.on) hold(d);
+    d.on = true;
+    moveHeld(s, x, y);
+}
+fn stripRelease(s: *Surf, b: u32, x: f32, y: f32) void {
+    if (b != c.BTN_LEFT) return;
+    const d = drag orelse return;
+    dropHeld();
+    if (d.s != s) return;
+    if (!d.on) return click(s, d.id, d.arg, b);
+    if (x >= 0 and y >= 0 and x < @as(f32, @floatFromInt(s.w)) and y < @as(f32, @floatFromInt(s.h))) return s.redraw();
+    // Let go outside: it goes onto the panel.
+    send(d, .bar);
+    pop.close();
+    for (bars.items) |b2| b2.redraw();
+}
+fn stripLeave(_: *Surf) void {
+    hideTip();
+}
+/// Puts what was dragged on the panel or behind the arrow.
+fn send(d: Drag, to: Where) void {
+    if (d.id == @intFromEnum(Id.tray)) {
+        // Its program may have quit meanwhile.
+        for (tray.items.items) |t| if (t == d.item) return tray.setWhere(tray.nameOf(t), to);
+    } else if (partOf(d.id)) |i| moveTo(i * 3 + @intFromEnum(to));
+}
+
+// The icon that follows the mouse
+
+var held: ?*Surf = null;
+const held_do: wl.Do = .{ .draw = drawHeld, .closed = heldGone };
+fn heldGone(_: *Surf) void {
+    held = null;
+}
+fn hold(d: *Drag) void {
+    hideTip();
+    wl.shape(c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRABBING);
+    const z = cellSize();
+    const w = if (d.id == @intFromEnum(Id.tray)) z else if (partOf(d.id)) |i| @max(z, wide(parts[i][0], z)) else z;
+    held = Surf.layered(.{ .name = "den-room-held", .do = &held_do, .layer = c.ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, .anchor = c.ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | c.ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT, .zone = -1, .ghost = true, .w = w, .h = z, .out = d.s.o.out, .margin = .{ -400, 0, 0, -400 } });
+}
+fn moveHeld(s: *Surf, x: f32, y: f32) void {
+    const g = held orelse return;
+    const z = desk.sizeOf(s.o.out.?);
+    const at_y = if (s.o.do == &strip_do) s.o.margin[0] else if (top()) 0 else z[1] - height();
+    const at_x = if (s.o.do == &strip_do) s.o.margin[3] else 0;
+    const gx = at_x + @as(i32, @intFromFloat(x * s.o.zoom)) - @divTrunc(g.o.w, 2);
+    const gy = at_y + @as(i32, @intFromFloat(y * s.o.zoom)) - @divTrunc(g.o.h, 2);
+    g.move(.{ gy, 0, 0, gx });
+}
+fn dropHeld() void {
+    drag = null;
+    if (held) |g| g.close();
+    held = null;
+    wl.shape(c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+}
+fn drawHeld(s: *Surf, p: *Paint) void {
+    const d = drag orelse return;
+    p.round((gfx.Rect{ .w = s.w, .h = s.h }).inset(2), 6, look.th.raised);
+    const iz = traySize(height());
+    if (d.id == @intFromEnum(Id.tray)) {
+        for (tray.items.items) |t| if (t == d.item) tray.draw(p, t, @divTrunc(s.w - iz, 2), @divTrunc(s.h - iz, 2), iz);
+    } else if (partOf(d.id)) |i| _ = piece(s, p, parts[i][0], @divTrunc(s.w - wide(parts[i][0], s.h), 2), s.h, false, 0);
+    s.hits.clearRetainingCapacity();
 }
 fn trayIcon(s: *Surf, p: *Paint, t: *tray.Item, i: usize, x: i32, h: i32) void {
     const z = traySize(h);
-    const r: gfx.Rect = .{ .x = x, .y = 0, .w = z + 12, .h = h };
-    if (s.hit(r, @intFromEnum(Id.tray), i)) look.lit(p, .{ .x = r.x, .y = 6, .w = r.w, .h = h - 12 }, false);
-    tray.draw(p, t, x + 6, @divTrunc(h - z, 2), z);
+    const w = slotOf(h);
+    if (s.hit(.{ .x = x, .w = w, .h = h }, @intFromEnum(Id.tray), i)) lift(p, x, w, h);
+    tray.draw(p, t, x + @divTrunc(w - z, 2), @divTrunc(h - z, 2), z);
+}
+/// The light under an icon the mouse is on.
+fn lift(p: *Paint, x: i32, w: i32, h: i32) void {
+    look.lit(p, .{ .x = x, .y = part(h, 7), .w = w, .h = h - 2 * part(h, 7) }, false);
+}
+/// The room one icon by the clock takes.
+fn slotOf(h: i32) i32 {
+    return traySize(h) + look.cfg.s.tray_icon_space;
 }
 
 /// Draws one part at x and returns its width. For the right side x is where
@@ -252,7 +383,7 @@ fn piece(s: *Surf, p: *Paint, name: []const u8, x: i32, h: i32, right: bool, lim
     const isz = iconSize(h);
     const cell = part(h, 36);
     const small = traySize(h);
-    const slot = small + 12;
+    const slot = slotOf(h);
     const fs = textSize(h);
     const Simple = struct { []const u8, Id, look.Sign };
     if (eql(u8, name, "menu")) {
@@ -301,7 +432,8 @@ fn piece(s: *Surf, p: *Paint, name: []const u8, x: i32, h: i32, right: bool, lim
         const r = place(x, w, h, right);
         const open = pop.isOpen(&strip_do);
         const hot = s.hit(r, @intFromEnum(Id.arrow), 0);
-        if (hot or open) look.lit(p, .{ .x = r.x, .y = 6, .w = w, .h = h - 12 }, false);
+        // Something is held over it, to be put away.
+        if (into) p.round(.{ .x = r.x, .y = part(h, 7), .w = w, .h = h - 2 * part(h, 7) }, 6, th.accent_deep) else if (hot or open) lift(p, r.x, w, h);
         const q = @as(f32, @floatFromInt(small)) * 0.23;
         const mx = @as(f32, @floatFromInt(r.x)) + @as(f32, @floatFromInt(w)) / 2;
         const my = @as(f32, @floatFromInt(h)) / 2;
@@ -375,19 +507,30 @@ fn piece(s: *Surf, p: *Paint, name: []const u8, x: i32, h: i32, right: bool, lim
         const bt = sys.battery orelse return 0;
         const w = wide(name, h);
         const r = place(x, w, h, right);
-        if (s.hit(r, @intFromEnum(Id.battery), 0)) look.lit(p, .{ .x = r.x, .y = 6, .w = w, .h = h - 12 }, false);
+        if (s.hit(r, @intFromEnum(Id.battery), 0)) lift(p, r.x, w, h);
         const y = @divTrunc(h - small, 2);
+        const bx = r.x + @divTrunc(slot - small, 2);
         const col = if (bt.pct <= 15 and !bt.charging) th.alert_shine else th.accent;
-        p.fill(.{ .x = r.x + 3 + @divTrunc(small * 4, 22), .y = y + @divTrunc(small * 8, 22), .w = @divTrunc(@as(i32, @intCast(bt.pct)) * small * 13, 2200), .h = @divTrunc(small * 7, 22) }, col);
-        look.sign(p, .battery, r.x + 3, y, small, th.panel_text);
+        p.fill(.{ .x = bx + @divTrunc(small * 4, 22), .y = y + @divTrunc(small * 8, 22), .w = @divTrunc(@as(i32, @intCast(bt.pct)) * small * 13, 2200), .h = @divTrunc(small * 7, 22) }, col);
+        look.sign(p, .battery, bx, y, small, th.panel_text);
+        if (bt.charging) {
+            // A small bolt across it.
+            const k = @as(f32, @floatFromInt(small)) / 22;
+            const fx: f32 = @floatFromInt(bx);
+            const fy: f32 = @floatFromInt(y);
+            p.line(fx + 11.5 * k, fy + 6 * k, fx + 8.5 * k, fy + 11.5 * k, @max(1.4, 2 * k), th.alert_shine);
+            p.line(fx + 8.5 * k, fy + 11.5 * k, fx + 12 * k, fy + 11.5 * k, @max(1.4, 2 * k), th.alert_shine);
+            p.line(fx + 12 * k, fy + 11.5 * k, fx + 9 * k, fy + 17 * k, @max(1.4, 2 * k), th.alert_shine);
+        }
+        if (!look.cfg.s.battery_percent) return w;
         var b: [8]u8 = undefined;
-        _ = p.text(.{ .x = r.x + small + 6, .y = 0, .w = w - small - 6, .h = h }, std.fmt.bufPrint(&b, "{d}%", .{bt.pct}) catch "", fs - 2, if (bt.charging) th.accent else th.panel_text, .{});
+        _ = p.text(.{ .x = r.x + slot, .y = 0, .w = w - slot, .h = h }, std.fmt.bufPrint(&b, "{d}%", .{bt.pct}) catch "", fs - 2, if (bt.charging) th.accent else th.panel_text, .{});
         return w;
     }
     inline for ([_]Simple{ .{ "sound", .sound, .speaker }, .{ "network", .network, .wifi }, .{ "clipboard", .clipboard, .clipboard }, .{ "bell", .bell, .bell } }) |q| if (eql(u8, name, q[0])) {
         const w = slot;
         const r = place(x, w, h, right);
-        if (s.hit(r, @intFromEnum(q[1]), 0)) look.lit(p, .{ .x = r.x, .y = 6, .w = w, .h = h - 12 }, false);
+        if (s.hit(r, @intFromEnum(q[1]), 0)) lift(p, r.x, w, h);
         const g: look.Sign = switch (q[1]) {
             .sound => if (quick.muted or quick.volume == 0) .mute else .speaker,
             .network => switch (quick.link) {
@@ -397,8 +540,8 @@ fn piece(s: *Surf, p: *Paint, name: []const u8, x: i32, h: i32, right: bool, lim
             },
             else => q[2],
         };
-        look.sign(p, g, r.x + 6, @divTrunc(h - small, 2), small, if (q[1] == .bell and notify.quiet) th.dim else th.panel_text);
-        if (q[1] == .bell and notify.unseen > 0) p.round(.{ .x = r.x + small - 1, .y = @divTrunc(h - small, 2) - 1, .w = 9, .h = 9 }, 4, th.alert_shine);
+        look.sign(p, g, r.x + @divTrunc(w - small, 2), @divTrunc(h - small, 2), small, if (q[1] == .bell and notify.quiet) th.dim else th.panel_text);
+        if (q[1] == .bell and notify.unseen > 0) p.round(.{ .x = r.x + @divTrunc(w + small, 2) - 6, .y = @divTrunc(h - small, 2) - 1, .w = 8, .h = 8 }, 4, th.alert_shine);
         return w;
     };
     return 0;
@@ -409,7 +552,7 @@ pub fn textSize(h: i32) i32 {
 /// How big tray icons are, and the signs next to them, on a panel of `h`.
 pub fn traySize(h: i32) i32 {
     const own = look.cfg.s.tray_icon_size;
-    return if (own > 0) @min(own, h - 4) else part(h, 22);
+    return if (own > 0) @min(own, h - 4) else part(h, 20);
 }
 pub fn iconSize(h: i32) i32 {
     const own = look.cfg.s.panel_icon_size;
@@ -458,9 +601,10 @@ fn act(s: *Surf, id: u32, arg: usize, b: u32) void {
     hideTip();
     const i: Id = @enumFromInt(id);
     // These can be dragged, so a click only counts when it ends.
-    if (b == c.BTN_LEFT and s.o.do == &do and (i == .task or (partOf(id) != null and i != .showdesktop))) {
+    if (b == c.BTN_LEFT and (i == .task or (partOf(id) != null and i != .showdesktop))) {
+        into = false;
         for (s.hits.items) |q| if (q.id == id and q.arg == arg) {
-            drag = .{ .s = s, .id = id, .arg = arg, .from = wl.mouse_x, .off = wl.mouse_x - @as(f32, @floatFromInt(q.r.x)), .w = q.r.w };
+            drag = .{ .s = s, .id = id, .arg = arg, .from = wl.mouse_x, .from_y = wl.mouse_y, .item = if (i == .tray and arg < tray.items.items.len) tray.items.items[arg] else null, .off = wl.mouse_x - @as(f32, @floatFromInt(q.r.x)), .w = q.r.w };
         };
         return;
     }
@@ -506,21 +650,33 @@ fn press(s: *Surf, b: u32, x: f32, _: f32) void {
 
 // Dragging buttons and icons into another order
 
-const Drag = struct { s: *Surf, id: u32, arg: usize, from: f32, off: f32, w: i32, on: bool = false, stale: bool = false };
+const Drag = struct { s: *Surf, id: u32, arg: usize, from: f32, from_y: f32, item: ?*tray.Item = null, off: f32, w: i32, on: bool = false, stale: bool = false };
 var drag: ?Drag = null;
+/// What is dragged is over the arrow.
+var into = false;
 /// Where a button that is being dragged is drawn.
 pub fn heldX(s: *Surf, i: usize) ?i32 {
     const d = drag orelse return null;
     if (!d.on or d.s != s or d.id != task_id or d.arg != i) return null;
     return @intFromFloat(wl.mouse_x - d.off);
 }
-fn motion(s: *Surf, x: f32, _: f32) void {
+fn motion(s: *Surf, x: f32, y: f32) void {
     if (drag == null) return aim(s);
     const d = &drag.?;
     if (d.s != s) return;
     if (!d.on and @abs(x - d.from) < 7) return;
+    // Icons of programs move one by one, so the one that is held is shown.
+    if (!d.on and d.id == @intFromEnum(Id.tray)) hold(d);
     d.on = true;
     defer s.redraw();
+    if (held != null) moveHeld(s, x, y);
+    into = false;
+    if (d.id != task_id) for (s.hits.items) |h| if (h.id == @intFromEnum(Id.arrow)) {
+        const ax: f32 = @floatFromInt(h.r.x);
+        into = x >= ax and x < ax + @as(f32, @floatFromInt(h.r.w));
+        // Short of it is still on the way there.
+        if (into) return;
+    };
     // The new order is not on the screen yet.
     if (d.stale) return;
     // It passes another when its edge is over the other's middle.
@@ -607,18 +763,20 @@ fn span(s: *Surf, t: usize) ?[2]i32 {
 fn release(s: *Surf, b: u32, _: f32, _: f32) void {
     if (b != c.BTN_LEFT) return;
     const d = drag orelse return;
-    drag = null;
+    dropHeld();
+    defer into = false;
     if (!d.on) return if (d.s == s) click(s, d.id, d.arg, b);
     if (d.id == task_id) {
         tasks.keepOrder();
         main.save("panel.pins", look.cfg.s.panel_pins);
-    } else main.save("panel.right", look.cfg.s.panel_right);
+    } else if (into) send(d, .hidden) else main.save("panel.right", look.cfg.s.panel_right);
     s.redraw();
 }
 fn leave(s: *Surf) void {
     hideTip();
     if (drag) |d| if (d.s == s) {
-        drag = null;
+        dropHeld();
+        into = false;
         s.redraw();
     };
 }
@@ -651,15 +809,29 @@ fn showTip(_: usize) void {
     const h = tip_of orelse return;
     const s = tip_s orelse return;
     // Still there, and nothing else is open.
-    for (bars.items) |b| {
-        if (b == s) break;
-    } else return;
-    if (pop.cur != null or s.dead or drag != null) return;
+    const in_strip = pop.cur == s and s.o.do == &strip_do;
+    if (!in_strip) {
+        for (bars.items) |b| {
+            if (b == s) break;
+        } else return;
+        if (pop.cur != null) return;
+    }
+    if (s.dead or drag != null) return;
+    var tb: [120]u8 = undefined;
     const t: []const u8 = switch (@as(Id, @enumFromInt(h.id))) {
         .task => tasks.tip(h.arg),
         .tray => if (h.arg < tray.items.items.len) tray.nameOf(tray.items.items[h.arg]) else "",
         .menu => "Start menu",
-        .arrow => "Hidden icons",
+        .arrow => "Show hidden icons",
+        .sound => if (quick.muted) "Sound is off" else std.fmt.bufPrint(&tb, "Sound: {d:.0}%", .{quick.volume * 100}) catch "",
+        .battery => if (sys.battery) |v| std.fmt.bufPrint(&tb, "Battery: {d}%{s}", .{ v.pct, if (v.charging) ", plugged in" else "" }) catch "" else "",
+        .network => switch (quick.link) {
+            .none => "Not connected",
+            .wired => "Connected by cable",
+            .wifi => "Connected to Wi-Fi",
+        },
+        .bell => if (notify.unseen > 0) std.fmt.bufPrint(&tb, "{d} new notifications", .{notify.unseen}) catch "" else "Notifications",
+        .clock => main.longDate(tb[0..48]),
         else => if (partOf(h.id)) |i| parts[i][1] else "",
     };
     if (t.len == 0) return;
@@ -668,8 +840,10 @@ fn showTip(_: usize) void {
     const w = @min(420, common.text.width(tip_text, look.font() - 1, false) + 20);
     const th = look.font() + 13;
     const z = desk.sizeOf(s.o.out.?);
-    const x = std.math.clamp(h.r.x + @divTrunc(h.r.w - w, 2), 4, @max(4, z[0] - w - 4));
-    tip = Surf.layered(.{ .name = "den-room-tip", .do = &tip_do, .layer = c.ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, .anchor = c.ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | c.ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT, .zone = -1, .ghost = true, .still = true, .w = w, .h = th, .out = s.o.out, .margin = .{ if (top()) height() + 6 else z[1] - height() - th - 6, 0, 0, x } });
+    const mid = if (in_strip) s.o.margin[3] + wl.times(h.r.x + @divTrunc(h.r.w, 2), s.o.zoom) else h.r.x + @divTrunc(h.r.w, 2);
+    const x = std.math.clamp(mid - @divTrunc(w, 2), 4, @max(4, z[0] - w - 4));
+    const y = if (in_strip) s.o.margin[0] + (if (top()) wl.times(s.h, s.o.zoom) + 4 else -th - 4) else if (top()) height() + 6 else z[1] - height() - th - 6;
+    tip = Surf.layered(.{ .name = "den-room-tip", .do = &tip_do, .layer = c.ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, .anchor = c.ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | c.ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT, .zone = -1, .ghost = true, .still = true, .w = w, .h = th, .out = s.o.out, .margin = .{ y, 0, 0, x } });
 }
 fn drawTip(s: *Surf, p: *Paint) void {
     p.round(.{ .w = s.w, .h = s.h }, 5, look.th.line);

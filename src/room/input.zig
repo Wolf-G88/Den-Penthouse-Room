@@ -595,6 +595,7 @@ fn pointAt(time: u32) void {
     // widget), it keeps the mouse. Dragging files between programs is different.
     if (S.seat.pointer_state.button_count > 0 and S.seat.drag == null) {
         if (S.seat.pointer_state.focused_surface) |s| if (surfaceSpot(s)) |p| c.wlr_seat_pointer_notify_motion(S.seat, time, S.cursor.x - p[0], S.cursor.y - p[1]);
+        if (wlr_xwayland_x11_drag_active()) x11Drag(time);
         return;
     }
     const h = at(S.cursor.x, S.cursor.y);
@@ -620,6 +621,18 @@ fn pointAt(time: u32) void {
     };
     setHover(null, .none);
     setShape("default");
+}
+// From vendor/x11drag.c.
+extern fn wlr_xwayland_x11_drag_active() bool;
+extern fn wlr_xwayland_x11_drag_motion(?*c.wlr_surface, bool, f64, f64, u32) void;
+extern fn wlr_xwayland_x11_drag_release() void;
+/// An X11 program drags something: tell what lies under the mouse.
+fn x11Drag(time: u32) void {
+    const h = at(S.cursor.x, S.cursor.y);
+    const x11 = if (h.surface) |s| c.wlr_xwayland_surface_try_from_wlr_surface(s) != null else false;
+    // The panel and the desktop take nothing.
+    const takes = if (h.owner) |o| o.* == .view and !x11 else false;
+    wlr_xwayland_x11_drag_motion(if (takes) h.surface else null, x11, h.x, h.y, time);
 }
 var press_spot: [2]f64 = .{ 0, 0 };
 fn surfaceSpot(s: *c.wlr_surface) ?[2]f64 {
@@ -668,7 +681,10 @@ fn onButton(_: *@TypeOf(links), d: ?*anyopaque) void {
         if (drag != .none) return endDrag(true);
         if (overview.active()) return overview.release();
         _ = c.wlr_seat_pointer_notify_button(S.seat, e.time_msec, e.button, e.state);
-        if (S.seat.pointer_state.button_count == 0) pointAt(e.time_msec);
+        if (S.seat.pointer_state.button_count == 0) {
+            wlr_xwayland_x11_drag_release();
+            pointAt(e.time_msec);
+        }
         return;
     }
     if (overview.active()) return overview.press(S.cursor.x, S.cursor.y, e.button == c.BTN_MIDDLE);

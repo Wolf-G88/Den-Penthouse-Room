@@ -13,14 +13,23 @@ const gpa = std.heap.c_allocator;
 
 const max = 40;
 const max_size = 1 << 20;
+/// Pictures and lists of files are kept up to this size.
+const max_kept = 32 << 20;
 var list: std.ArrayList([]const u8) = .empty;
 var dev: ?*c.zwlr_data_control_device_v1 = null;
-/// What we offer to others when the copy is ours.
-var mine: []const u8 = "";
-var mine_kind: enum { text, picture } = .text;
+/// The last copy in every form that is worth keeping, so that it can be
+/// offered again once the program it came from is gone.
+const Kept = struct { form: usize, data: []const u8 };
+var kept: std.ArrayList(Kept) = .empty;
+/// Goes up with every copy, so that late answers about an older one are dropped.
+var turn: u32 = 0;
+const texts = [_][:0]const u8{ "text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING" };
+/// Form 0 is text, under any of its names.
+const forms = [_][:0]const u8{ texts[0], "text/uri-list", "x-special/gnome-copied-files", "application/x-kde-cutselection", "text/html", "image/png", "image/jpeg" };
+const png_form = 5;
 var source: ?*c.zwlr_data_control_source_v1 = null;
 
-const Offer = struct { o: *c.zwlr_data_control_offer_v1, mime: ?[:0]const u8 = null, secret: bool = false, picture: bool = false };
+const Offer = struct { o: *c.zwlr_data_control_offer_v1, mime: ?[:0]const u8 = null, secret: bool = false, has: [forms.len]bool = @splat(false) };
 var offers: std.ArrayList(*Offer) = .empty;
 
 const dev_l: c.zwlr_data_control_device_v1_listener = .{ .data_offer = onOffer, .selection = onSelection, .finished = onFinished, .primary_selection = onPrimary };
@@ -43,8 +52,11 @@ fn onMime(d: ?*anyopaque, _: ?*c.zwlr_data_control_offer_v1, m: [*c]const u8) ca
     const s = std.mem.span(m);
     // Password managers ask for their copies not to be kept.
     if (std.mem.eql(u8, s, "x-kde-passwordManagerHint")) x.secret = true;
-    if (std.mem.startsWith(u8, s, "image/")) x.picture = true;
-    for ([_][:0]const u8{ "text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING" }, 0..) |w, i| if (std.mem.eql(u8, s, w)) {
+    for (forms[1..], 1..) |f, i| if (std.mem.eql(u8, s, f)) {
+        x.has[i] = true;
+    };
+    for (texts, 0..) |w, i| if (std.mem.eql(u8, s, w)) {
+        x.has[0] = true;
         if (x.mime == null or i == 0) x.mime = w;
     };
 }
@@ -63,38 +75,58 @@ fn onFinished(_: ?*anyopaque, d: ?*c.zwlr_data_control_device_v1) callconv(.c) v
     c.zwlr_data_control_device_v1_destroy(d);
     dev = null;
 }
-const Read = struct { fd: i32, t: std.ArrayList(u8) = .empty };
+const Read = struct { fd: i32, form: usize, turn: u32, listed: bool, t: std.ArrayList(u8) = .empty };
 fn onSelection(_: ?*anyopaque, _: ?*c.zwlr_data_control_device_v1, o: ?*c.zwlr_data_control_offer_v1) callconv(.c) void {
     if (o == null) {
-        // The program with the copy closed: keep offering the last text.
-        if (source == null and look.cfg.s.clipboard_history and list.items.len > 0 and !last_secret) give(list.items[0], .text);
+        // The program with the copy closed: offer what it had copied.
+        if (source == null and look.cfg.s.clipboard_history and !last_secret) offerKept();
         return;
     }
     defer dropOffer(o);
     last_secret = true;
-    if (source != null or !look.cfg.s.clipboard_history) return;
+    if (source != null) return;
+    turn +%= 1;
+    forget();
+    if (!look.cfg.s.clipboard_history) return;
     const x = for (offers.items) |x| {
         if (x.o == o) break x;
     } else return;
-    if (x.secret or x.mime == null or x.picture) return;
+    if (x.secret) return;
     last_secret = false;
+    for (x.has, 0..) |has, i| {
+        if (!has or (i > png_form and x.has[png_form])) continue;
+        fetch(x, i, if (i == 0) x.mime.? else forms[i]);
+    }
+}
+fn fetch(x: *Offer, form: usize, mime: [:0]const u8) void {
     const p = posix.pipe2(.{ .CLOEXEC = true, .NONBLOCK = true }) catch return;
-    c.zwlr_data_control_offer_v1_receive(x.o, x.mime.?, p[1]);
+    c.zwlr_data_control_offer_v1_receive(x.o, mime, p[1]);
     _ = c.wl_display_flush(wl.display);
     posix.close(p[1]);
     const r = gpa.create(Read) catch return posix.close(p[0]);
-    r.* = .{ .fd = p[0] };
+    r.* = .{ .fd = p[0], .form = form, .turn = turn, .listed = form == 0 and !x.has[png_form] and !x.has[png_form + 1] };
     run.watch(p[0], onRead, @intFromPtr(r));
+}
+fn forget() void {
+    for (kept.items) |k| gpa.free(k.data);
+    kept.clearAndFree(gpa);
+}
+fn keep(form: usize, d: []const u8) void {
+    const copy = gpa.dupe(u8, d) catch return;
+    kept.append(gpa, .{ .form = form, .data = copy }) catch gpa.free(copy);
 }
 var last_secret = false;
 fn onRead(ctx: usize) void {
     const r: *Read = @ptrFromInt(ctx);
-    var b: [16384]u8 = undefined;
+    var b: [65536]u8 = undefined;
     const n = posix.read(r.fd, &b) catch |e| if (e == error.WouldBlock) return else 0;
-    if (n > 0 and r.t.items.len + n <= max_size) return r.t.appendSlice(gpa, b[0..n]) catch {};
+    if (n > 0 and r.turn == turn and r.t.items.len + n <= max_kept) return r.t.appendSlice(gpa, b[0..n]) catch {};
     run.unwatch(r.fd);
     posix.close(r.fd);
-    if (n == 0) add(r.t.items);
+    if (n == 0 and r.turn == turn and r.t.items.len > 0) {
+        keep(r.form, r.t.items);
+        if (r.listed and r.t.items.len <= max_size) add(r.t.items);
+    }
     r.t.deinit(gpa);
     gpa.destroy(r);
 }
@@ -107,34 +139,57 @@ fn add(t: []const u8) void {
     list.insert(gpa, 0, gpa.dupe(u8, t) catch return) catch return;
     if (list.items.len > max) gpa.free(list.pop().?);
 }
-/// Makes `d` the copied thing.
-pub fn give(d: []const u8, kind: @TypeOf(mine_kind)) void {
-    const m = wl.data_control orelse return;
-    const v = dev orelse return;
-    const s = c.zwlr_data_control_manager_v1_create_data_source(m) orelse return;
-    const copy = gpa.dupe(u8, d) catch return;
-    if (mine.len > 0) gpa.free(mine);
-    mine = copy;
-    mine_kind = kind;
-    _ = c.zwlr_data_control_source_v1_add_listener(s, &source_l, null);
-    if (kind == .picture) c.zwlr_data_control_source_v1_offer(s, "image/png") else for ([_][*:0]const u8{ "text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "TEXT", "STRING" }) |t| c.zwlr_data_control_source_v1_offer(s, t);
-    source = s;
-    c.zwlr_data_control_device_v1_set_selection(v, s);
+/// The last text that was copied.
+pub fn newest() []const u8 {
+    return if (list.items.len > 0) list.items[0] else "";
 }
-fn onSend(_: ?*anyopaque, _: ?*c.zwlr_data_control_source_v1, _: [*c]const u8, fd: i32) callconv(.c) void {
+/// Makes `d` the copied thing.
+pub fn give(d: []const u8, kind: enum { text, picture }) void {
+    turn +%= 1;
+    forget();
+    keep(if (kind == .picture) png_form else 0, d);
+    offerKept();
+}
+fn offerKept() void {
+    if (kept.items.len == 0) return;
+    const s = c.zwlr_data_control_manager_v1_create_data_source(wl.data_control orelse return) orelse return;
+    _ = c.zwlr_data_control_source_v1_add_listener(s, &source_l, null);
+    for (kept.items) |k| {
+        if (k.form == 0) {
+            for (texts) |t| c.zwlr_data_control_source_v1_offer(s, t);
+        } else c.zwlr_data_control_source_v1_offer(s, forms[k.form]);
+    }
+    source = s;
+    c.zwlr_data_control_device_v1_set_selection(dev orelse return, s);
+}
+fn isText(m: []const u8) bool {
+    for (texts) |t| if (std.mem.eql(u8, m, t)) return true;
+    return false;
+}
+fn onSend(_: ?*anyopaque, _: ?*c.zwlr_data_control_source_v1, m: [*c]const u8, fd: i32) callconv(.c) void {
+    defer posix.close(fd);
+    const want = std.mem.span(m);
+    const d = for (kept.items) |k| {
+        if (std.mem.eql(u8, want, forms[k.form])) break k.data;
+        if (k.form == 0 and isText(want)) break k.data;
+    } else return;
     // A helper process writes, so a slow reader can't hold us up.
     const pid = std.c.fork();
     if (pid == 0) {
         if (std.c.fork() != 0) std.c._exit(0);
         var i: usize = 0;
-        while (i < mine.len) {
-            const n = std.c.write(fd, mine.ptr + i, mine.len - i);
+        while (i < d.len) {
+            const n = std.c.write(fd, d.ptr + i, d.len - i);
+            if (n < 0 and std.c._errno().* == @intFromEnum(posix.E.AGAIN)) {
+                var pf = [_]posix.pollfd{.{ .fd = fd, .events = posix.POLL.OUT, .revents = 0 }};
+                if ((posix.poll(&pf, 30_000) catch 0) == 0) break;
+                continue;
+            }
             if (n <= 0) break;
             i += @intCast(n);
         }
         std.c._exit(0);
     }
-    posix.close(fd);
     if (pid > 0) _ = std.c.waitpid(pid, null, 0);
 }
 fn onCancelled(_: ?*anyopaque, s: ?*c.zwlr_data_control_source_v1) callconv(.c) void {

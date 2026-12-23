@@ -130,11 +130,13 @@ pub fn times(v: i32, z: f32) i32 {
 /// The user changed a size: whatever is open follows.
 pub fn rezoom() void {
     for (surfs.items) |s| {
-        if (s.dead or s.layer == null) continue;
+        if (s.dead or (s.layer == null and s.top == null)) continue;
         const z = zoom(s.o.name);
         if (z == s.o.zoom) continue;
         s.o.zoom = z;
         s.ask();
+        // A window keeps its size; what is in it grows.
+        if (s.top != null and s.ready) s.configured(s.rw, s.rh);
     }
 }
 
@@ -189,6 +191,7 @@ pub const Surf = struct {
     layer: ?*c.zwlr_layer_surface_v1 = null,
     xdg: ?*c.xdg_surface = null,
     top: ?*c.xdg_toplevel = null,
+    bar: ?*c.zxdg_toplevel_decoration_v1 = null,
     w: i32,
     h: i32,
     /// The size on screen, which is w and h unless it is zoomed.
@@ -320,6 +323,7 @@ pub const Surf = struct {
         c.xdg_toplevel_set_min_size(t, 480, 320);
         if (deco) |d| {
             const e = c.zxdg_decoration_manager_v1_get_toplevel_decoration(d, t);
+            s.bar = e;
             c.zxdg_toplevel_decoration_v1_set_mode(e, c.ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
         }
         c.wl_surface_commit(s.wl);
@@ -349,6 +353,8 @@ pub const Surf = struct {
         if (s.frac) |f| c.wp_fractional_scale_v1_destroy(f);
         c.wp_viewport_destroy(s.view);
         if (s.layer) |l| c.zwlr_layer_surface_v1_destroy(l);
+        // Before the window it belongs to, or we are thrown out.
+        if (s.bar) |e| c.zxdg_toplevel_decoration_v1_destroy(e);
         if (s.top) |t| c.xdg_toplevel_destroy(t);
         if (s.xdg) |x| c.xdg_surface_destroy(x);
         c.wl_surface_destroy(s.wl);

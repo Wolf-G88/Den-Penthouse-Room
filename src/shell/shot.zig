@@ -1,5 +1,5 @@
 //! Screenshots: the screen, a window, or an area drawn with the mouse.
-//! Saved as PNG in Pictures/Screenshots and copied, ready to paste.
+//! Each is copied, ready to paste, and then saved the way the user wants.
 const std = @import("std");
 const wl = @import("wl.zig");
 const c = wl.c;
@@ -8,13 +8,13 @@ const desk = @import("desk.zig");
 const panel = @import("panel.zig");
 const pop = @import("pop.zig");
 const run = @import("run.zig");
-const main = @import("main.zig");
 const notify = @import("notify.zig");
+const saver = @import("save.zig");
 const clip = @import("clip.zig");
 const gfx = @import("common").gfx;
 const posix = std.posix;
 const gpa = std.heap.c_allocator;
-extern fn ph_encode(rgba: [*]const u8, w: c_int, h: c_int, alpha: c_int, n: *c_int) ?[*]u8;
+extern fn ph_picture(rgba: [*]const u8, w: c_int, h: c_int, kind: c_int, n: *c_int) ?[*]u8;
 extern fn ph_free(p: ?*anyopaque) void;
 
 const Shot = struct { px: []align(std.heap.page_size_min) u8 = &.{}, w: u32 = 0, h: u32 = 0, stride: u32 = 0, fmt: u32 = 0, buf: ?*c.wl_buffer = null, flip: bool = false };
@@ -84,11 +84,13 @@ fn onFailed(d: ?*anyopaque, f: ?*c.zwlr_screencopy_frame_v1) callconv(.c) void {
 fn onReady(d: ?*anyopaque, f: ?*c.zwlr_screencopy_frame_v1, _: u32, _: u32, _: u32) callconv(.c) void {
     const s: *Shot = @ptrCast(@alignCast(d));
     defer end(s, f);
-    save(s) catch notify.say("camera-photo", "The screenshot was not saved", "Pictures/Screenshots could not be written.", "");
+    save(s) catch notify.say("camera-photo", "The screenshot was not saved", "The folder for screenshots could not be written.", "");
 }
 fn save(s: *Shot) !void {
     const o = try gpa.alloc(u8, @as(usize, s.w) * s.h * 4);
-    defer gpa.free(o);
+    const pic: saver.Picture = .{ .rgba = o, .w = s.w, .h = s.h };
+    var ours = true;
+    defer if (ours) gpa.free(o);
     // XRGB and ARGB are blue first in memory; the other two are red first.
     const red = s.fmt == 0x34324258 or s.fmt == 0x34324241;
     for (0..s.h) |y| {
@@ -100,28 +102,13 @@ fn save(s: *Shot) !void {
         }
     }
     var n: c_int = 0;
-    const png = ph_encode(o.ptr, @intCast(s.w), @intCast(s.h), 1, &n) orelse return error.Encode;
-    defer ph_free(png);
-    const data = png[0..@intCast(n)];
-    clip.give(data, .picture);
-    const dir = try std.fs.path.join(gpa, &.{ desk.userDir("PICTURES"), "Screenshots" });
-    defer gpa.free(dir);
-    try std.fs.cwd().makePath(dir);
-    var tb: [64]u8 = undefined;
-    const t = main.local(std.time.timestamp());
-    const stamp = main.fmt(&tb, "Screenshot %Y-%m-%d %H.%M.%S", &t);
-    var i: u32 = 1;
-    while (i < 100) : (i += 1) {
-        const name = if (i == 1) try std.fmt.allocPrint(gpa, "{s}/{s}.png", .{ dir, stamp }) else try std.fmt.allocPrint(gpa, "{s}/{s} {d}.png", .{ dir, stamp, i });
-        defer gpa.free(name);
-        const f = std.fs.cwd().createFile(name, .{ .exclusive = true }) catch |e| if (e == error.PathAlreadyExists) continue else return e;
-        defer f.close();
-        try f.writeAll(data);
-        var ar = std.heap.ArenaAllocator.init(gpa);
-        defer ar.deinit();
-        const cmd = try std.fmt.allocPrint(ar.allocator(), "xdg-open {s}", .{run.quote(ar.allocator(), name)});
-        return notify.say(name, "Screenshot saved", std.fs.path.basename(name), cmd);
+    if (ph_picture(o.ptr, @intCast(s.w), @intCast(s.h), 0, &n)) |png| {
+        defer ph_free(png);
+        clip.give(png[0..@intCast(n)], .picture);
     }
+    if (!look.cfg.s.screenshot_ask) return saver.quiet(pic);
+    saver.open(pic) catch return saver.quiet(pic);
+    ours = false;
 }
 
 var from: ?[2]f32 = null;

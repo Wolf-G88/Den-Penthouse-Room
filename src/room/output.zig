@@ -205,7 +205,7 @@ var manager: *c.wlr_output_manager_v1 = undefined;
 pub fn letGo() void {
     C.unhookAll(&links);
 }
-var links = struct { new: c.wl_listener = std.mem.zeroes(c.wl_listener), apply: c.wl_listener = std.mem.zeroes(c.wl_listener), testing: c.wl_listener = std.mem.zeroes(c.wl_listener), power: c.wl_listener = std.mem.zeroes(c.wl_listener) }{};
+var links = struct { new: c.wl_listener = std.mem.zeroes(c.wl_listener), apply: c.wl_listener = std.mem.zeroes(c.wl_listener), testing: c.wl_listener = std.mem.zeroes(c.wl_listener), power: c.wl_listener = std.mem.zeroes(c.wl_listener), lease: c.wl_listener = std.mem.zeroes(c.wl_listener) }{};
 var night_timer: *c.wl_event_source = undefined;
 
 pub fn init() void {
@@ -215,14 +215,25 @@ pub fn init() void {
     hook(&links, "testing", &manager.events.@"test", onTest);
     const p: *c.wlr_output_power_manager_v1 = c.wlr_output_power_manager_v1_create(S.display);
     hook(&links, "power", &p.events.set_mode, onPower);
+    // Nothing to lend where no graphics card drives the screens.
+    leases = c.wlr_drm_lease_v1_manager_create(S.display, S.backend);
+    if (leases) |m| hook(&links, "lease", &m.events.request, onLease);
     night_timer = c.wl_event_loop_add_timer(S.loop, nightTick, null).?;
     updateNight();
 }
 
+var leases: ?*c.wlr_drm_lease_v1_manager = null;
+fn onLease(_: *@TypeOf(links), d: ?*anyopaque) void {
+    const r: *c.wlr_drm_lease_request_v1 = @ptrCast(@alignCast(d));
+    if (c.wlr_drm_lease_request_v1_grant(r) == null) c.wlr_drm_lease_request_v1_reject(r);
+}
 fn onNew(_: *@TypeOf(links), d: ?*anyopaque) void {
     const out: *c.wlr_output = @ptrCast(@alignCast(d));
-    // Headsets are left for VR programs.
-    if (out.non_desktop) return;
+    // Headsets are lent to VR programs.
+    if (out.non_desktop) {
+        if (leases) |m| _ = c.wlr_drm_lease_v1_manager_offer_output(m, out);
+        return;
+    }
     if (!c.wlr_output_init_render(out, S.allocator, S.renderer)) return;
     const o = gpa.create(Output) catch return;
     o.* = .{ .out = out, .so = c.wlr_scene_output_create(S.scene, out) orelse return };

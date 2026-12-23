@@ -39,8 +39,15 @@ Ctrl and the mouse wheel resize the desktop icons. Every other size is under
 Settings, Sizes.
 
 Windows of one program share a button on the panel. Drag buttons, and the icons
-by the clock, into any order; right-click such an icon to put it behind the
-arrow or switch it off. Settings, Panel has all of these choices.
+by the clock, into any order. Drop an icon by the clock on the small arrow to
+put it away, and drag it out of the arrow's window to have it back. Settings,
+Panel has all of these choices, and can switch icons off.
+
+A screenshot asks for its name, format (PNG, JPEG or BMP) and folder. Enter
+saves it; Esc only copies it. Settings, Desktop can save without asking.
+
+Programs made for Wayland and for X11 run side by side, each in its own way.
+Files and text can be copied and dragged from one kind to the other.
 
 Title bars have two buttons, minimize and close. Double-click one to maximize.
 

@@ -9,6 +9,8 @@ pub const Night = enum { off, on, auto };
 pub const Fill = enum { fill, fit, center, tile };
 pub const Side = enum { bottom, top };
 /// One button per program (with its name or not), or one per window.
+/// In the order vendor/stb.c counts them.
+pub const Format = enum { png, jpeg, bmp };
 pub const Buttons = enum { icons, names, separate };
 pub const Align = enum { left, center };
 
@@ -25,12 +27,15 @@ pub const Settings = struct {
     /// 0 for these two: they follow the panel's height.
     panel_icon_size: i32 = 0,
     tray_icon_size: i32 = 0,
+    /// Between the icons by the clock.
+    tray_icon_space: i32 = 8,
+    battery_percent: bool = false,
     menu_icon_size: i32 = 24,
     menu_font_size: i32 = 13,
     panel_left: []const u8 = "menu desktops pins windows",
-    panel_right: []const u8 = "tray sound network battery clipboard bell clock showdesktop",
+    panel_right: []const u8 = "network sound battery clock bell showdesktop",
     /// What waits behind the small arrow instead.
-    panel_hidden: []const u8 = "",
+    panel_hidden: []const u8 = "tray clipboard",
     panel_buttons: Buttons = .icons,
     panel_align: Align = .left,
     /// Icons of single programs, apart from where "tray" is; between ";".
@@ -68,6 +73,11 @@ pub const Settings = struct {
     cursor_theme: []const u8 = "",
     cursor_size: i32 = 24,
     clipboard_history: bool = true,
+    /// Asks for name, folder and format after each screenshot.
+    screenshot_ask: bool = true,
+    /// Empty: Screenshots in the Pictures folder.
+    screenshot_folder: []const u8 = "",
+    screenshot_format: Format = .png,
     screen_off: i32 = 0,
     apps_files: []const u8 = "penthouse",
     apps_terminal: []const u8 = "",
@@ -77,6 +87,7 @@ pub const Settings = struct {
 };
 
 const limits = .{
+    .tray_icon_space = .{ 0, 40 },
     .font_size = .{ 9, 32 },
     .panel_size = .{ 32, 96 },
     .desktops = .{ 1, max_desktops },
