@@ -9,15 +9,75 @@ while you try it. [What each version changed](pkg/changelog).
 
 ## Install
 
-On Debian 13 or later, or Ubuntu 24.04 or later:
+For 64-bit Intel and AMD PCs with Debian 13 or later, or Ubuntu 24.04 or later.
+**[Download the package](https://github.com/Wolf-G88/Den-Penthouse-Room/releases/latest/download/den-penthouse-room_amd64.deb)**
+(about 1 MB), then, in the folder it was saved to:
 
-    sudo apt install "./Den Penthouse Room.deb"
+    sudo apt install ./den-penthouse-room_amd64.deb
+
+NVIDIA cards need `nvidia-drm.modeset=1`, as every Wayland desktop does. If
+`sudo cat /sys/module/nvidia_drm/parameters/modeset` says N, turn that on first.
 
 Log out. On the login screen, choose **Den Penthouse Room** where the desktop
 is picked, then log in. To go back, log out and pick the other one.
 
 [Den Penthouse](https://github.com/Wolf-G88/Den-Penthouse) is its file manager
 and opens with Meta+E.
+
+To remove it: `sudo apt remove den-penthouse-room`. A new version installs the
+same way as the first; there is no automatic update yet.
+
+## What it is
+
+A complete desktop, not a theme or a panel on top of another one. It has its own
+window manager and compositor and does not use KWin. It has no file indexer, no
+telemetry and no forced autostart.
+
+**Windows and desktops**
+- 6 desktops, or any number from 1 to 12, and an overview with all of them on
+  one wall
+- Alt+Tab with live previews, snapping, resizing from every edge
+
+**Panel and start menu**
+- Panel at the top or the bottom: pinned programs, open windows, tray, clock,
+  desktops
+- Windows of one program share a button, or each has its own; drag them into any
+  order, left or center
+- Icons by the clock can be shown, tucked behind an arrow, or switched off
+- Start menu with search
+
+**Desktop**
+- Icons and widgets stay where you put them
+- Widgets: clock, system, a bar for each processor core, memory, disk, network
+  speed
+
+**System**
+- Notifications with do not disturb, clipboard history, screenshots of the
+  screen, a window or an area
+- Sound, Wi-Fi, Bluetooth, brightness, battery, night light
+- Display scaling and several monitors
+- Lock screen with a picture of your choice; login without a password if you
+  want it
+
+**Yours to change**
+- Every size: icons, labels, panel, tray, widgets, start menu, title bars,
+  borders, text, pop-ups. It changes as you set it.
+- Theme, font, icons and wallpaper, each on its own. Three themes are built in.
+- Settings, shortcuts and themes are plain text. A theme can only set colors; it
+  can't run code.
+
+**How it is built**
+- About 15,500 lines of Zig on top of [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots) 0.19.2,
+  the C library that handles the low-level Wayland, graphics and input work
+- Two programs: `den-room` manages screens, windows and shortcuts;
+  `den-room-shell` draws everything around the windows
+- NetworkManager, BlueZ, swaylock and other standard Linux tools do their usual
+  jobs
+
+**Not there yet**
+- Touchpad gestures and VR headsets have code, but nobody has tried them on real
+  hardware
+- An APT repository, and a place in Discover
 
 ## Good to know
 
@@ -80,8 +140,6 @@ keep you from logging in.
   were open are closed. After a second time it uses built-in settings and no
   graphics card, and after a fifth you are back at the login screen.
 - What happened is written in `~/.local/state/den-room/log`.
-
-NVIDIA cards need `nvidia-drm.modeset=1`, as every Wayland desktop does.
 
 ## Build
 
