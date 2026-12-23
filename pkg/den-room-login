@@ -28,9 +28,12 @@ light=/etc/lightdm/lightdm.conf.d/zz-den-room-login.conf
 old=/etc/sddm.conf
 # The lines of that file that log someone in by themselves.
 auto() { sed -n '/^[[:space:]]*\[Autologin\]/,/^[[:space:]]*\[[^A]/{/^[[:space:]]*'"$1"'[[:space:]]*=[[:space:]]*[^[:space:]]/p}' "$old" 2>/dev/null; }
+hush() { sed -i '/^[[:space:]]*\[Autologin\]/,/^[[:space:]]*\[[^A]/s/^[[:space:]]*\(User\|Session\)[[:space:]]*=/#den-room# &/' "$old"; }
 if [ "$1" = off ]; then
     rm -f "$sddm" "$light"
     [ ! -f "$old" ] || sed -i 's/^#den-room# //' "$old"
+    # Lines there for this very desktop are what is being switched off.
+    if auto Session | grep -qE '=[[:space:]]*denroom(\.desktop)?[[:space:]]*$'; then hush; fi
     if [ -n "$(auto User)" ] || grep -qsE '^[[:space:]]*User[[:space:]]*=[[:space:]]*[^[:space:]]' /etc/sddm.conf.d/*.conf; then
         echo "Done. It is as it was before: another setting on this computer still logs someone in without a password."
     else
@@ -44,7 +47,7 @@ if [ -x /usr/bin/sddm ]; then
     printf '# Written by den-room-login. "den-room-login off" removes it.\n[Autologin]\nUser=%s\nSession=denroom\n' "$me" > "$sddm"
     done=1
     if [ -n "$(auto User)$(auto Session)" ]; then
-        sed -i '/^[[:space:]]*\[Autologin\]/,/^[[:space:]]*\[[^A]/s/^[[:space:]]*\(User\|Session\)[[:space:]]*=/#den-room# &/' "$old"
+        hush
         echo "An older automatic login in $old was switched off. \"den-room-login off\" brings it back."
     fi
     [ -z "$(auto User)$(auto Session)" ] || { echo "This did not work: $old still logs in to another desktop."; exit 1; }
