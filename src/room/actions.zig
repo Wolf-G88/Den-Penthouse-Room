@@ -79,7 +79,13 @@ pub fn tryRun(line: []const u8) bool {
     };
     const f = S.focused;
     switch (act) {
-        .files => S.spawn(S.cfg.s.apps_files),
+        .files => {
+            // Without Den Penthouse the system's own choice opens instead.
+            var buf: [1024]u8 = undefined;
+            const cmd = S.cfg.s.apps_files;
+            const name = cmd[0 .. std.mem.indexOfScalar(u8, cmd, ' ') orelse cmd.len];
+            S.spawn(std.fmt.bufPrint(&buf, "command -v {s} >/dev/null || exec xdg-open \"$HOME\"; exec {s}", .{ name, cmd }) catch cmd);
+        },
         .terminal => S.spawn(terminal()),
         .close => if (f) |v| v.close(),
         .minimize => if (f) |v| v.setMinimized(true),

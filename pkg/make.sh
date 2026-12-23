@@ -18,6 +18,7 @@ m=io.github.wolf_g88.denroom.metainfo.xml
 grep -q "version=\"$v\"" "pkg/$m" || { echo "add $v to the releases in pkg/$m"; exit 1; }
 install -Dm 644 "pkg/$m" "$r/usr/share/metainfo/$m"
 install -Dm 644 pkg/copyright "$r/usr/share/doc/den-penthouse-room/copyright"
+gzip -9nc pkg/changelog > "$r/usr/share/doc/den-penthouse-room/changelog.gz"
 install -Dm 644 README.md "$r/usr/share/doc/den-penthouse-room/README.md"
 install -Dm 644 src/room/shortcuts.conf "$r/usr/share/doc/den-penthouse-room/shortcuts.conf"
 mkdir -p "$r/DEBIAN"

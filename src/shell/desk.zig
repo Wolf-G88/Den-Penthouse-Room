@@ -61,7 +61,10 @@ pub fn openDir(p: []const u8) void {
     var ar = std.heap.ArenaAllocator.init(gpa);
     defer ar.deinit();
     const a = ar.allocator();
-    run.spawn(std.fmt.allocPrint(a, "exec {s} {s}", .{ look.cfg.s.apps_files, run.quote(a, p) }) catch return);
+    const cmd = look.cfg.s.apps_files;
+    const name = cmd[0 .. std.mem.indexOfScalar(u8, cmd, ' ') orelse cmd.len];
+    const at = run.quote(a, p);
+    run.spawn(std.fmt.allocPrint(a, "command -v {s} >/dev/null || exec xdg-open {s}; exec {s} {s}", .{ name, at, cmd, at }) catch return);
 }
 
 // Wallpaper
