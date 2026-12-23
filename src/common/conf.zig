@@ -178,9 +178,9 @@ fn apply(comptime name: []const u8, slot: anytype, v: []const u8) bool {
         i32, f32 => {
             const n = if (T == i32) std.fmt.parseInt(i32, v, 10) catch return false else std.fmt.parseFloat(f32, v) catch return false;
             if (T == f32 and !std.math.isFinite(n)) return false;
+            // Too big or too small means as far as it goes.
             const lim = @field(limits, name);
-            if (n < lim[0] or n > lim[1]) return false;
-            slot.* = n;
+            slot.* = std.math.clamp(n, lim[0], lim[1]);
         },
         else => slot.* = std.meta.stringToEnum(T, v) orelse return false,
     }
@@ -271,6 +271,19 @@ pub fn edited(a: std.mem.Allocator, text: []const u8, key: []const u8, value: ?[
     return out.toOwnedSlice(a);
 }
 
+/// A number for a setting, kept within what that setting can be. Anything
+/// else comes back as it was.
+pub fn within(b: []u8, key: []const u8, value: []const u8) []const u8 {
+    inline for (std.meta.fields(Settings)) |f| if (f.type == i32 or f.type == f32) {
+        if (std.mem.eql(u8, key, comptime keyName(f.name))) {
+            var v: f.type = 0;
+            if (!apply(f.name, &v, value)) return value;
+            return std.fmt.bufPrint(b, "{d}", .{v}) catch value;
+        }
+    };
+    return value;
+}
+
 pub fn set(file: []const u8, key: []const u8, value: ?[]const u8) !void {
     const old = read(gpa, file);
     defer if (old) |o| gpa.free(o);
@@ -304,15 +317,24 @@ pub fn clock(v: []const u8) ?i32 {
 
 test "good lines are used and bad ones are reported" {
     const t = std.testing;
-    var c = parse("# hi\npanel.size = 50\ndesktops = 99\nnight.mode = auto\nnonsense\nscreen.HDMI-A-1 = scale 2\nscreen.off = 5\nstart = foo --bar\n");
+    var c = parse("# hi\npanel.size = 50\ndesktops = many\nfont.size = 99\nnight.mode = auto\nnonsense\nscreen.HDMI-A-1 = scale 2\nscreen.off = 5\nstart = foo --bar\n");
     defer c.deinit();
     try t.expectEqual(@as(i32, 50), c.s.panel_size);
     try t.expectEqual(@as(i32, 6), c.s.desktops);
+    try t.expectEqual(@as(i32, 32), c.s.font_size);
     try t.expectEqual(Night.auto, c.s.night_mode);
     try t.expectEqual(@as(i32, 5), c.s.screen_off);
     try t.expectEqual(@as(usize, 2), c.problems.items.len);
     try t.expectEqualStrings("HDMI-A-1", c.screens.items[0][0]);
     try t.expectEqualStrings("foo --bar", c.start.items[0]);
+}
+test "numbers stay within their limits" {
+    var b: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("0", within(&b, "tray.icon_space", "-2"));
+    try std.testing.expectEqualStrings("96", within(&b, "panel.size", "98"));
+    try std.testing.expectEqualStrings("0.4", within(&b, "mouse.speed", "0.4"));
+    try std.testing.expectEqualStrings("Inter", within(&b, "font", "Inter"));
+    try std.testing.expectEqualStrings("x", within(&b, "font.size", "x"));
 }
 test "changing one setting keeps the rest of the file" {
     const t = std.testing;

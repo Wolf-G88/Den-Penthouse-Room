@@ -38,6 +38,11 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.13" date="2026-12-23">
+      <description>
+        <p>Sizes and numbers in Settings stop at their limits.</p>
+      </description>
+    </release>
     <release version="0.1.12" date="2026-12-23">
       <description>
         <p>Right-click icons on the desktop to cut, copy, paste, rename, open with another program and more, and the trash to empty it.</p>

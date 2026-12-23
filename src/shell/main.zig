@@ -73,7 +73,8 @@ pub fn kernel() []const u8 {
 
 /// Changes one setting. Both programs pick it up when the file changes.
 pub fn save(key: []const u8, value: []const u8) void {
-    conf.set("room.conf", key, value) catch |e| {
+    var b: [32]u8 = undefined;
+    conf.set("room.conf", key, conf.within(&b, key, value)) catch |e| {
         std.log.err("room.conf could not be written: {s}", .{@errorName(e)});
         notify.say("dialog-error", "The setting was not saved", "Your settings file could not be written.", "");
     };
