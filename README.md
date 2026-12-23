@@ -4,8 +4,8 @@ A lean desktop for Linux by Wolf Tech, written in Zig. It is made to stand in
 for KDE Plasma: panel, start menu, widgets, notifications, settings, sound,
 network, screens. It starts nothing you did not ask for.
 
-Version 0.1.0 is the first one. Please keep your present desktop installed
-while you try it.
+This is version 0.1.13. It is young: please keep your present desktop installed
+while you try it. [What each version changed](pkg/changelog).
 
 ## Install
 
@@ -23,7 +23,7 @@ and opens with Meta+E.
 
 | Keys | |
 |---|---|
-| Meta | Start menu |
+| Meta (the Windows key) | Start menu |
 | Meta+E, Meta+Enter | Den Penthouse, terminal |
 | Meta+1 to 6 | Go to a desktop (with Shift: send the window there) |
 | Meta+Tab | All desktops on one wall |
@@ -55,6 +55,14 @@ front, so you can drop it there.
 Right-click an empty spot of the panel for the task manager. It opens
 [Den Task Manager](https://github.com/Wolf-G88/Den-Task-Manager); Settings,
 Programs can name another.
+
+Right-click an icon on the desktop to open it with another program, copy it,
+rename it or move it to the trash. The trash has Empty trash.
+
+There are 6 desktops to begin with. Settings, Desktop goes from 1 to 12.
+
+The lock screen shows the Wolf Tech logo. Settings, Programs can choose another
+picture. The speaker and microphone levels you had at logout come back at login.
 
 Title bars have three buttons: minimize, maximize or restore, and close. A
 double click on a title bar does the same as the middle one.
