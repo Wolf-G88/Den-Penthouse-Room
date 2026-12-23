@@ -78,10 +78,13 @@ fn onFinished(_: ?*anyopaque, d: ?*c.zwlr_data_control_device_v1) callconv(.c) v
 const Read = struct { fd: i32, form: usize, turn: u32, listed: bool, t: std.ArrayList(u8) = .empty };
 fn onSelection(_: ?*anyopaque, _: ?*c.zwlr_data_control_device_v1, o: ?*c.zwlr_data_control_offer_v1) callconv(.c) void {
     if (o == null) {
-        // The program with the copy closed: offer what it had copied.
-        if (source == null and look.cfg.s.clipboard_history and !last_secret) offerKept();
+        // Either the program with the copy closed, or it is about to copy
+        // something else: many take the old copy back first. Only when nothing
+        // new comes is the old one offered again.
+        if (source == null) run.after(400, restore, 0);
         return;
     }
+    run.cancel(restore, 0);
     defer dropOffer(o);
     last_secret = true;
     if (source != null) return;
@@ -97,6 +100,9 @@ fn onSelection(_: ?*anyopaque, _: ?*c.zwlr_data_control_device_v1, o: ?*c.zwlr_d
         if (!has or (i > png_form and x.has[png_form])) continue;
         fetch(x, i, if (i == 0) x.mime.? else forms[i]);
     }
+}
+fn restore(_: usize) void {
+    if (source == null and look.cfg.s.clipboard_history and !last_secret) offerKept();
 }
 fn fetch(x: *Offer, form: usize, mime: [:0]const u8) void {
     const p = posix.pipe2(.{ .CLOEXEC = true, .NONBLOCK = true }) catch return;
@@ -145,6 +151,7 @@ pub fn newest() []const u8 {
 }
 /// Makes `d` the copied thing.
 pub fn give(d: []const u8, kind: enum { text, picture }) void {
+    run.cancel(restore, 0);
     turn +%= 1;
     forget();
     keep(if (kind == .picture) png_form else 0, d);

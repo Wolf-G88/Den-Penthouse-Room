@@ -29,6 +29,7 @@ var links = struct {
     set_cursor: c.wl_listener = zl,
     shape: c.wl_listener = zl,
     selection: c.wl_listener = zl,
+    copied: c.wl_listener = zl,
     primary: c.wl_listener = zl,
     ask_drag: c.wl_listener = zl,
     drag: c.wl_listener = zl,
@@ -60,6 +61,7 @@ pub fn init() void {
     hook(&links, "frame", &S.cursor.events.frame, onFrame);
     hook(&links, "set_cursor", &S.seat.events.request_set_cursor, onSetCursor);
     hook(&links, "selection", &S.seat.events.request_set_selection, onSelection);
+    hook(&links, "copied", &S.seat.events.set_selection, onCopied);
     hook(&links, "primary", &S.seat.events.request_set_primary_selection, onPrimary);
     hook(&links, "ask_drag", &S.seat.events.request_start_drag, onAskDrag);
     hook(&links, "drag", &S.seat.events.start_drag, onDrag);
@@ -832,7 +834,16 @@ fn onShape(_: *@TypeOf(links), d: ?*anyopaque) void {
 
 fn onSelection(_: *@TypeOf(links), d: ?*anyopaque) void {
     const e: *c.wlr_seat_request_set_selection_event = @ptrCast(@alignCast(d));
+    // A number made this very moment is not from a click or key.
+    if (e.serial != c.wl_display_get_serial(S.display)) copy_serial = e.serial;
     c.wlr_seat_set_selection(S.seat, e.source, e.serial);
+}
+/// wlroots refuses a copy that belongs to an older click or key than the last
+/// one. Copies by the shell and by X11 programs get a brand new number there,
+/// which would make it refuse a program that copies a moment after its click.
+var copy_serial: u32 = 0;
+fn onCopied(_: *@TypeOf(links), _: ?*anyopaque) void {
+    S.seat.selection_serial = copy_serial;
 }
 fn onPrimary(_: *@TypeOf(links), d: ?*anyopaque) void {
     const e: *c.wlr_seat_request_set_primary_selection_event = @ptrCast(@alignCast(d));
