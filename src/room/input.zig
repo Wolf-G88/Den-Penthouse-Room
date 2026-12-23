@@ -14,6 +14,10 @@ const keys = @import("keys.zig");
 const gpa = S.gpa;
 
 const zl = std.mem.zeroes(c.wl_listener);
+/// wlroots insists that nobody listens any more when it is taken down.
+pub fn letGo() void {
+    C.unhookAll(&links);
+}
 var links = struct {
     new: c.wl_listener = zl,
     motion: c.wl_listener = zl,

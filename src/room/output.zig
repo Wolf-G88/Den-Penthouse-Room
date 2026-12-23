@@ -180,6 +180,10 @@ pub fn parse(v: []const u8) Want {
 }
 
 var manager: *c.wlr_output_manager_v1 = undefined;
+/// wlroots insists that nobody listens any more when it is taken down.
+pub fn letGo() void {
+    C.unhookAll(&links);
+}
 var links = struct { new: c.wl_listener = std.mem.zeroes(c.wl_listener), apply: c.wl_listener = std.mem.zeroes(c.wl_listener), testing: c.wl_listener = std.mem.zeroes(c.wl_listener), power: c.wl_listener = std.mem.zeroes(c.wl_listener) }{};
 var night_timer: *c.wl_event_source = undefined;
 

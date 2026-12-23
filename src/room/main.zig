@@ -217,11 +217,14 @@ fn start() !void {
     S.quitting = true;
     if (shell_pid > 0) std.posix.kill(shell_pid, std.posix.SIG.TERM) catch {};
     ipc.deinit();
+    c.wl_display_destroy_clients(S.display);
+    @import("view.zig").letGo();
     if (S.xwayland) |x| {
         S.xwayland = null;
         c.wlr_xwayland_destroy(x);
     }
-    c.wl_display_destroy_clients(S.display);
+    @import("input.zig").letGo();
+    @import("output.zig").letGo();
     c.wlr_backend_destroy(S.backend);
     if (lost) std.process.exit(3);
     std.process.exit(0);

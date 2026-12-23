@@ -816,6 +816,10 @@ fn oldStyleFrame(s: *c.wlr_surface) bool {
 }
 
 const zl = std.mem.zeroes(c.wl_listener);
+/// wlroots insists that nobody listens any more when it is taken down.
+pub fn letGo() void {
+    C.unhookAll(&links);
+}
 var links = struct { top: c.wl_listener = zl, deco: c.wl_listener = zl, old: c.wl_listener = zl, x11: c.wl_listener = zl, ready: c.wl_listener = zl, activate: c.wl_listener = zl }{};
 
 pub fn init() void {
