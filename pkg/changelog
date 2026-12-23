@@ -1,3 +1,11 @@
+den-penthouse-room (0.1.7) unstable; urgency=low
+
+  * Lock, sleep, log out, restart, shut down: the lit button stays the last one
+    pointed at instead of jumping back to Lock, and the arrow keys and Enter go
+    on from there.
+
+ -- Wolf Tech <Wolf-G88@users.noreply.github.com>  Wed, 23 Dec 2026 04:40:00 +0000
+
 den-penthouse-room (0.1.6) unstable; urgency=low
 
   * Task Manager in the panel's right-click menu, and on Ctrl+Shift+Esc and

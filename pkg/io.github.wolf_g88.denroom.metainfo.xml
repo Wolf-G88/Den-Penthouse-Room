@@ -38,6 +38,11 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.7" date="2026-12-23">
+      <description>
+        <p>In the window for leaving, the lit button stays the last one pointed at.</p>
+      </description>
+    </release>
     <release version="0.1.6" date="2026-12-23">
       <description>
         <p>Right-click the panel or press Ctrl+Shift+Esc for the task manager. Login without a password also works where another desktop had set it up before.</p>
