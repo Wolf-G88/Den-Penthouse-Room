@@ -582,6 +582,8 @@ const pages = struct {
         field("Browser", "apps.browser", s.apps_browser, "The system's own choice", setField);
         field("Task manager", "apps.tasks", s.apps_tasks, "den-task-manager", setField);
         field("Lock screen", "apps.lock", s.apps_lock, "", setField);
+        field("Lock screen picture", "apps.lock_picture", s.apps_lock_picture, "None", setField);
+        choice("Where it stands", "apps.lock_place", @tagName(s.apps_lock_place), &.{ .{ "Center", "center" }, .{ "Right", "right" } });
         toggle("Programs made for X11", "apps.xwayland", s.apps_xwayland);
         note("Den Penthouse needs that switched on. It takes effect at the next login, and costs nothing until such a program is opened.");
         heading("Started at login");

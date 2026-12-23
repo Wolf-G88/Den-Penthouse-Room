@@ -49,6 +49,8 @@ static void ph_put(void *c, void *d, int n) {
     }
     memcpy(b->p + b->n, d, n); b->n += n;
 }
+// For pictures that are made while somebody waits: bigger, but sooner.
+void ph_quick(void) { stbi_write_png_compression_level = 5; stbi_write_force_png_filter = 1; }
 // A screenshot: 0 for PNG, 1 for JPEG, 2 for BMP.
 unsigned char *ph_picture(const unsigned char *rgba, int w, int h, int kind, int *n) {
     unsigned char *rgb = malloc((size_t)w * h * 3);

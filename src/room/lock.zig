@@ -51,19 +51,39 @@ fn worded(b: []u8) []const u8 {
         w = .fixed(b);
     };
     w.print("exec {s}", .{cmd}) catch return cmd;
-    if (w.end > cmd.len + 5) w.writeAll(" --indicator-idle-visible -s center $i") catch return cmd;
+    if (w.end > cmd.len + 5) w.writeAll(" --indicator-idle-visible -s fill $i") catch return cmd;
     w.writeAll(";") catch return cmd;
     return w.buffered();
 }
 fn put(w: *std.Io.Writer) !void {
+    const shell = std.posix.getenv("DEN_ROOM_SHELL") orelse "den-room-shell";
+    // The ring has one place for all screens, so it is picked by the smallest.
+    var x: i32 = std.math.maxInt(i32);
+    var y = x;
+    for (S.outputs.items) |o| {
+        x = @min(x, o.full.width);
+        y = @min(y, @divTrunc(o.full.height, 2));
+    }
+    const s = &S.cfg.s;
+    const pic = s.lockPicture(gpa);
+    defer if (pic) |p| gpa.free(p);
+    x = if (pic == null) @divTrunc(x, 2) else @max(180, @divTrunc(x * 17, 100));
+    var h = std.hash.Wyhash.init(@intCast(s.font_size));
+    h.update(s.font);
+    h.update(pic orelse "");
+    h.update(@tagName(s.apps_lock_place));
+    // A new picture under the same name counts too.
+    if (pic) |p| if (std.fs.cwd().statFile(p)) |t| h.update(std.mem.asBytes(&t.mtime)) else |_| {};
+    const sum: u32 = @truncate(h.final());
     try w.writeAll("i=;");
     for (S.outputs.items) |o| {
         const n = std.mem.span(o.out.*.name);
-        for (n) |x| if (!std.ascii.isAlphanumeric(x) and x != '-' and x != '_') return error.Name;
+        for (n) |q| if (!std.ascii.isAlphanumeric(q) and q != '-' and q != '_') return error.Name;
         const k: i32 = @intFromFloat(@ceil(o.out.*.scale));
-        try w.print(" f=$XDG_RUNTIME_DIR/den-room-lock-{d}.png; timeout 1 {s} lock-words \"$f\" {d} && i=\"$i -i {s}:$f\";", .{ k, std.posix.getenv("DEN_ROOM_SHELL") orelse "den-room-shell", k, n });
+        // Drawn at the first lock of a session, and after the screen changed.
+        try w.print(" f=$XDG_RUNTIME_DIR/den-room-lock-{x}-{d}-{d}-{d}-{d}-{d}.png; {{ [ -s \"$f\" ] || timeout 2 {s} lock-words \"$f\" {d} {d} {d} {d} {d}; }} && i=\"$i -i {s}:$f\";", .{ sum, o.full.width, o.full.height, k, x, y, shell, o.full.width, o.full.height, k, x, y, n });
     }
-    try w.writeAll(" ");
+    try w.print(" i=\"$i {s} --indicator-x-position {d} --indicator-y-position {d}\"; ", .{ if (pic != null) "-c 000308" else "", x, y });
 }
 fn retry(_: ?*anyopaque) callconv(.c) c_int {
     if (S.locked and cur == null) {

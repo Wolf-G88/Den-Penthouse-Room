@@ -253,10 +253,13 @@ fn has(w: []const u8) bool {
 
 pub fn main() !u8 {
     const args = try std.process.argsAlloc(gpa);
-    if (args.len == 4 and std.mem.eql(u8, args[1], "lock-words")) {
+    if (args.len == 8 and std.mem.eql(u8, args[1], "lock-words")) {
         look.load();
         try text.init(look.cfg.s.font);
-        try @import("words.zig").write(args[2], std.math.clamp(std.fmt.parseInt(i32, args[3], 10) catch 1, 1, 4));
+        var n: [5]i32 = undefined;
+        for (&n, args[3..]) |*v, a| v.* = std.math.clamp(try std.fmt.parseInt(i32, a, 10), 0, 16000);
+        n[2] = std.math.clamp(n[2], 1, 4);
+        try @import("words.zig").write(args[2], n);
         return 0;
     }
     var page: []const u8 = "";

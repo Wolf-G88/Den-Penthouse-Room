@@ -13,6 +13,7 @@ for f in den-room-session den-room-login den-room-levels; do install -Dm 755 "pk
 install -Dm 644 pkg/denroom.desktop "$r/usr/share/wayland-sessions/denroom.desktop"
 install -Dm 644 pkg/den-room-settings.desktop "$r/usr/share/applications/den-room-settings.desktop"
 install -Dm 644 pkg/denroom-mimeapps.list "$r/usr/share/applications/denroom-mimeapps.list"
+install -Dm 644 pkg/wolf-tech.jpg "$r/usr/share/den-room/wolf-tech.jpg"
 install -Dm 644 pkg/denroom-portals.conf "$r/usr/share/xdg-desktop-portal/denroom-portals.conf"
 m=io.github.wolf_g88.denroom.metainfo.xml
 grep -q "version=\"$v\"" "pkg/$m" || { echo "add $v to the releases in pkg/$m"; exit 1; }

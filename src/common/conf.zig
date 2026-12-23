@@ -12,6 +12,7 @@ pub const Side = enum { bottom, top };
 /// In the order vendor/stb.c counts them.
 pub const Format = enum { png, jpeg, bmp };
 pub const Buttons = enum { icons, names, separate };
+pub const Place = enum { center, right };
 pub const Align = enum { left, center };
 
 /// Names map to the file by turning `_` into `.` once: `panel_size` is `panel.size`.
@@ -84,7 +85,22 @@ pub const Settings = struct {
     apps_browser: []const u8 = "",
     apps_tasks: []const u8 = "den-task-manager",
     apps_lock: []const u8 = "swaylock -f -c 1a2230",
+    /// Behind the lock: a file, by its full name or as one in the settings
+    /// folder. Without that file, or left empty, the lock screen is plain.
+    apps_lock_picture: []const u8 = "/usr/share/den-room/wolf-tech.jpg",
+    /// Where it stands. The lock itself is to the left of it.
+    apps_lock_place: Place = .center,
     apps_xwayland: bool = true,
+
+    /// The full name of the picture behind the lock, if it is there.
+    pub fn lockPicture(s: *const Settings, a: std.mem.Allocator) ?[]const u8 {
+        const n = s.apps_lock_picture;
+        if (n.len == 0) return null;
+        const p = if (n[0] == '/') a.dupe(u8, n) catch return null else path(a, n);
+        if (std.fs.cwd().statFile(p)) |t| if (t.kind == .file) return p else {} else |_| {}
+        a.free(p);
+        return null;
+    }
 };
 
 const limits = .{

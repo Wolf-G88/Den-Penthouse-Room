@@ -38,6 +38,11 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.11" date="2026-12-23">
+      <description>
+        <p>The Wolf Tech logo on the lock screen, or any picture you choose.</p>
+      </description>
+    </release>
     <release version="0.1.10" date="2026-12-23">
       <description>
         <p>The lock screen says what to do: enter your password, then press Enter.</p>
