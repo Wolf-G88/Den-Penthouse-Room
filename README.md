@@ -4,7 +4,7 @@ A lean desktop for Linux by Wolf Tech, written in Zig. It is made to stand in
 for KDE Plasma: panel, start menu, widgets, notifications, settings, sound,
 network, screens. It starts nothing you did not ask for.
 
-This is version 0.1.13. It is young: please keep your present desktop installed
+This is version 0.1.14. It is young: please keep your present desktop installed
 while you try it. [What each version changed](pkg/changelog).
 
 ## Install
@@ -54,7 +54,8 @@ telemetry and no forced autostart.
 **System**
 - Notifications with do not disturb, clipboard history, screenshots of the
   screen, a window or an area
-- Sound, Wi-Fi, Bluetooth, brightness, battery, night light
+- Sound (past 100% if you switch that on), Wi-Fi, Bluetooth, brightness, battery,
+  night light
 - Display scaling and several monitors
 - Lock screen with a picture of your choice; login without a password if you
   want it
