@@ -107,10 +107,7 @@ fn toggle(s: []const u8, k: []const u8, on: bool) void {
     const r: gfx.Rect = .{ .x = CX, .y = Y + 4, .w = 52, .h = 26 };
     acts.append(A(), .{ .set = .{ k, if (on) "no" else "yes" } }) catch return;
     if (seen(34)) {
-        const hot = S.hit(.{ .x = X, .y = Y, .w = CX - X + 60, .h = 34 }, 2, acts.items.len - 1);
-        P.round(r, 13, if (hot) look.th.accent else look.th.line);
-        P.round(r.inset(1), 12, if (on) look.th.accent_deep else look.th.raised);
-        P.round(.{ .x = if (on) r.x + 29 else r.x + 4, .y = r.y + 4, .w = 18, .h = 18 }, 9, if (on) look.th.accent_text else look.th.dim);
+        look.knob(P, r, on, S.hit(.{ .x = X, .y = Y, .w = CX - X + 60, .h = 34 }, 2, acts.items.len - 1));
     }
     Y += 40;
 }
@@ -453,6 +450,9 @@ const pages = struct {
         step("Title bar height", "window_titlebar", 2, "");
         toggle("24 hour clock", "clock.24h", s.clock_24h);
         toggle("Remember copied text", "clipboard.history", s.clipboard_history);
+        heading("Sound");
+        toggle("Go past 100%", "sound.over_100", s.sound_over_100);
+        note("Up to 150%, for sound that is too quiet. It can crackle, and small speakers may not like it for long.");
         heading("Screenshots");
         toggle("Ask where to save", "screenshot.ask", s.screenshot_ask);
         field("Folder", "screenshot.folder", s.screenshot_folder, "Screenshots, in your Pictures folder", setField);

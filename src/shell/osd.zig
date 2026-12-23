@@ -10,17 +10,21 @@ var surf: ?*wl.Surf = null;
 var sign: ?look.Sign = null;
 var icon: gfx.Icon = .sun;
 var level: f32 = 0;
+/// Where the bar ends.
+var top: f32 = 1;
 var label: []const u8 = "";
 const do: wl.Do = .{ .draw = draw, .closed = gone };
 fn gone(_: *wl.Surf) void {
     surf = null;
 }
-pub fn show(s: look.Sign, v: f32, l: []const u8) void {
+pub fn show(s: look.Sign, v: f32, most: f32, l: []const u8) void {
     sign = s;
+    top = most;
     up(v, l);
 }
 pub fn showIcon(i: gfx.Icon, v: f32, l: []const u8) void {
     sign = null;
+    top = 1;
     icon = i;
     up(v, l);
 }
@@ -40,5 +44,5 @@ fn draw(s: *wl.Surf, p: *wl.Paint) void {
     _ = p.text(.{ .x = 60, .y = 10, .w = 150, .h = 22 }, label, look.font(), look.th.text, .{ .bold = true });
     var b: [8]u8 = undefined;
     _ = p.text(.{ .x = 210, .y = 10, .w = 72, .h = 22 }, std.fmt.bufPrint(&b, "{d:.0}%", .{level * 100}) catch "", look.font(), look.th.dim, .{ .right = true });
-    look.bar(p, .{ .x = 60, .y = 38, .w = 222, .h = 10 }, level, look.th.accent);
+    look.soundBar(p, .{ .x = 60, .y = 38, .w = 222, .h = 10 }, level, top, look.th.accent);
 }

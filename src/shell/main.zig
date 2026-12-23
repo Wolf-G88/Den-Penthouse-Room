@@ -129,6 +129,7 @@ fn reload(_: usize) void {
         if (moved or all or wall or a.desktop_icons != b.desktop_icons or !eql(u8, a.desktop_widgets, b.desktop_widgets)) desk.rebuild(all or wall);
         if (a.popup_size != b.popup_size) wl.rezoom();
         if (a.desktop_icon_size != b.desktop_icon_size or a.desktop_label_size != b.desktop_label_size or a.desktop_icon_space != b.desktop_icon_space) desk.sizeIcons();
+        if (a.sound_over_100 and !b.sound_over_100) quick.backTo100();
         panel.redraw();
         desk.tick(true);
         if (pop.cur) |s| s.redraw();

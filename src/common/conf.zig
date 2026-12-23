@@ -74,6 +74,8 @@ pub const Settings = struct {
     cursor_theme: []const u8 = "",
     cursor_size: i32 = 24,
     clipboard_history: bool = true,
+    /// Speakers may go to 150%.
+    sound_over_100: bool = false,
     /// Asks for name, folder and format after each screenshot.
     screenshot_ask: bool = true,
     /// Empty: Screenshots in the Pictures folder.

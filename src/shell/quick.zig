@@ -115,30 +115,40 @@ fn cmd(comptime f: []const u8, args: anytype) void {
     var b: [700]u8 = undefined;
     run.ask(std.fmt.bufPrint(&b, f, args) catch return, "", 0, run.ignore);
 }
+/// How far the speakers go. More than that, set by another program, stays.
+fn most() f32 {
+    return @max(volume, if (look.cfg.s.sound_over_100) @as(f32, 1.5) else 1);
+}
+/// Going past 100% was switched off.
+pub fn backTo100() void {
+    if (volume <= 1) return;
+    volume = 1;
+    putSound();
+}
 /// "up", "down" or "mute", from keys or the wheel.
 pub fn volumeAct(how: []const u8) void {
     if (std.mem.eql(u8, how, "mute")) muted = !muted else {
-        volume = std.math.clamp(@round((volume + @as(f32, if (std.mem.eql(u8, how, "up")) 0.05 else -0.05)) * 20) / 20, 0, 1);
+        volume = std.math.clamp(@round((volume + @as(f32, if (std.mem.eql(u8, how, "up")) 0.05 else -0.05)) * 20) / 20, 0, most());
         if (volume > 0) muted = false;
     }
     putSound();
-    osd.show(if (muted) .mute else .speaker, if (muted) 0 else volume, "Sound");
+    osd.show(if (muted) .mute else .speaker, if (muted) 0 else volume, most(), "Sound");
     redraw();
 }
 fn putSound() void {
-    const v: i32 = @intFromFloat(volume * 100);
+    const v: i32 = @intFromFloat(@round(volume * 100));
     const m: u8 = if (muted) '1' else '0';
     cmd("if command -v wpctl >/dev/null; then wpctl set-volume @DEFAULT_AUDIO_SINK@ {d}%; wpctl set-mute @DEFAULT_AUDIO_SINK@ {c}; else pactl set-sink-volume @DEFAULT_SINK@ {d}%; pactl set-sink-mute @DEFAULT_SINK@ {c}; fi", .{ v, m, v, m });
 }
 fn putMic() void {
-    const v: i32 = @intFromFloat(mic * 100);
+    const v: i32 = @intFromFloat(@round(mic * 100));
     const m: u8 = if (mic_muted) '1' else '0';
     cmd("if command -v wpctl >/dev/null; then wpctl set-volume @DEFAULT_AUDIO_SOURCE@ {d}%; wpctl set-mute @DEFAULT_AUDIO_SOURCE@ {c}; else pactl set-source-volume @DEFAULT_SOURCE@ {d}%; pactl set-source-mute @DEFAULT_SOURCE@ {c}; fi", .{ v, m, v, m });
 }
 pub fn micMute() void {
     mic_muted = !mic_muted;
     putMic();
-    osd.show(.mic, if (mic_muted) 0 else mic, if (mic_muted) "Microphone off" else "Microphone on");
+    osd.show(.mic, if (mic_muted) 0 else mic, 1, if (mic_muted) "Microphone off" else "Microphone on");
     redraw();
 }
 
@@ -332,7 +342,7 @@ pub fn toggle(k: Kind, s: *Surf, mx: i32) void {
     }
     const at = panel.nextTo(s, mx, W);
     _ = pop.open(.{ .name = "den-room-quick", .do = &do, .w = W, .h = switch (k) {
-        .sound => 330,
+        .sound => 370,
         .network => 470,
         .power => 280,
     }, .out = s.o.out }, at[0], at[1]);
@@ -357,10 +367,10 @@ fn wheel(s: *Surf, d: f32) void {
 fn head(p: *Paint, y: i32, t: []const u8) void {
     _ = p.text(.{ .x = 20, .y = y, .w = 240, .h = 28 }, t, look.font() + 2, look.th.text, .{ .bold = true });
 }
-fn sliderRow(s: *Surf, p: *Paint, y: i32, id: u32, v: f32, off: bool) void {
+fn sliderRow(s: *Surf, p: *Paint, y: i32, id: u32, v: f32, top: f32, off: bool) void {
     const r: gfx.Rect = .{ .x = 56, .y = y + 12, .w = s.w - 126, .h = 12 };
-    look.bar(p, r, v, if (off) look.th.dim else look.th.accent);
-    const x = r.x + @as(i32, @intFromFloat(@as(f32, @floatFromInt(r.w)) * std.math.clamp(v, 0, 1)));
+    look.soundBar(p, r, v, top, if (off) look.th.dim else look.th.accent);
+    const x = r.x + @as(i32, @intFromFloat(@as(f32, @floatFromInt(r.w)) * std.math.clamp(v / top, 0, 1)));
     p.round(.{ .x = x - 4, .y = y + 7, .w = 8, .h = 22 }, 3, look.th.text);
     s.slider(.{ .x = r.x, .y = y, .w = r.w, .h = 36 }, id, 0);
     var b: [8]u8 = undefined;
@@ -378,12 +388,14 @@ fn draw(s: *Surf, p: *Paint) void {
         .sound => {
             head(p, 12, "Sound");
             iconButton(s, p, 14, 44, if (muted) .mute else .speaker, 1, muted);
-            sliderRow(s, p, 44, 2, volume, muted);
+            sliderRow(s, p, 44, 2, volume, most(), muted);
             iconButton(s, p, 14, 86, .mic, 3, mic_muted);
-            sliderRow(s, p, 86, 4, mic, mic_muted);
-            _ = p.text(.{ .x = 20, .y = 130, .w = 200, .h = 24 }, "Play through", look.font() - 1, th.accent, .{ .bold = true });
-            if (sinks.len == 0) _ = p.text(.{ .x = 20, .y = 156, .w = s.w - 40, .h = 30 }, "No sound device was found", look.font(), th.dim, .{});
-            var y: i32 = 156;
+            sliderRow(s, p, 86, 4, mic, 1, mic_muted);
+            _ = p.text(.{ .x = 20, .y = 128, .w = s.w - 100, .h = 34 }, "Go past 100%", look.font(), th.text, .{});
+            look.knob(p, .{ .x = s.w - 70, .y = 132, .w = 52, .h = 26 }, look.cfg.s.sound_over_100, s.hit(.{ .x = 14, .y = 128, .w = s.w - 28, .h = 34 }, 6, 0));
+            _ = p.text(.{ .x = 20, .y = 170, .w = 200, .h = 24 }, "Play through", look.font() - 1, th.accent, .{ .bold = true });
+            if (sinks.len == 0) _ = p.text(.{ .x = 20, .y = 196, .w = s.w - 40, .h = 30 }, "No sound device was found", look.font(), th.dim, .{});
+            var y: i32 = 196;
             for (sinks, 0..) |r, i| {
                 if (y + 34 > s.h - 10) break;
                 row(s, p, y, 5, i, r.a, null, r.on, "");
@@ -451,7 +463,7 @@ fn draw(s: *Surf, p: *Paint) void {
             }
             if (bright >= 0) {
                 p.icon(.sun, 21, 103, 22, th.accent);
-                sliderRow(s, p, 96, 20, bright, false);
+                sliderRow(s, p, 96, 20, bright, 1, false);
             }
             if (profile.len > 0) for ([_][2][]const u8{ .{ "power-saver", "Saver" }, .{ "balanced", "Balanced" }, .{ "performance", "Fast" } }, 0..) |x, i| {
                 const w = @divTrunc(s.w - 52, 3);
@@ -476,7 +488,9 @@ fn row(s: *Surf, p: *Paint, y: i32, id: u32, i: usize, label: []const u8, g: ?lo
 fn slide(_: *Surf, id: u32, _: usize, v: f32) void {
     switch (id) {
         2 => {
-            volume = v;
+            // Easy to stop at exactly 100%.
+            const to = v * most();
+            volume = if (@abs(to - 1) < 0.02) 1 else to;
             muted = false;
             run.after(40, laterSound, 0);
         },
@@ -537,6 +551,7 @@ fn act(s: *Surf, id: u32, arg: usize, _: u32) void {
             cmd("pactl set-default-sink {s}", .{run.quote(a, sinks[arg].b)});
             run.after(300, rereadSound, 0);
         },
+        6 => @import("main.zig").save("sound.over_100", if (look.cfg.s.sound_over_100) "no" else "yes"),
         10 => tab = .wifi,
         11 => tab = .bluetooth,
         12 => if (tab == .wifi) job("One moment...", "", "nmcli radio wifi {s}; sleep 2", .{if (wifi_on) "off" else "on"}) else job("One moment...", "", "bluetoothctl power {s}; sleep 1", .{if (bt_on) "off" else "on"}),

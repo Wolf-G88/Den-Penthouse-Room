@@ -97,6 +97,20 @@ pub fn bar(p: *Paint, r: gfx.Rect, v0: f32, col: u32) void {
         p.cv.fill(.{ .x = q.x, .y = q.y + y, .w = w, .h = 1 }, c);
     }
 }
+/// A switch, 52 by 26.
+pub fn knob(p: *Paint, r: gfx.Rect, on: bool, hot: bool) void {
+    p.round(r, 13, if (hot) th.accent else th.line);
+    p.round(r.inset(1), 12, if (on) th.accent_deep else th.raised);
+    p.round(.{ .x = if (on) r.x + 29 else r.x + 4, .y = r.y + 4, .w = 18, .h = 18 }, 9, if (on) th.accent_text else th.dim);
+}
+/// A sound level: what is over 100% is in the alert colour.
+pub fn soundBar(p: *Paint, r: gfx.Rect, v: f32, top: f32, col: u32) void {
+    if (top <= 1) return bar(p, r, v, col);
+    bar(p, r, v / top, if (v > 1) th.alert_shine else col);
+    const full: i32 = @intFromFloat(@as(f32, @floatFromInt(r.w)) / top);
+    if (v > 1) bar(p, .{ .x = r.x, .y = r.y, .w = full, .h = r.h }, 1, col);
+    p.fill(.{ .x = r.x + full, .y = r.y - 3, .w = 1, .h = r.h + 6 }, th.dim);
+}
 /// The same bar standing up, for one processor core each.
 pub fn column(p: *Paint, r: gfx.Rect, v0: f32, col: u32) void {
     const v = if (std.math.isFinite(v0)) std.math.clamp(v0, 0, 1) else 0;
