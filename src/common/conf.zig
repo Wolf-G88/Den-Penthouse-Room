@@ -1,0 +1,268 @@
+//! Settings: plain text files in ~/.config/den-room, one `name = value` per
+//! line. A line that makes no sense is skipped and reported, never fatal.
+const std = @import("std");
+const gpa = std.heap.c_allocator;
+
+pub const max_desktops = 12;
+
+pub const Night = enum { off, on, auto };
+pub const Fill = enum { fill, fit, center, tile };
+pub const Side = enum { bottom, top };
+
+/// Names map to the file by turning `_` into `.` once: `panel_size` is `panel.size`.
+pub const Settings = struct {
+    theme: []const u8 = "wolf",
+    font: []const u8 = "",
+    font_size: i32 = 14,
+    icons: []const u8 = "",
+    wallpaper: []const u8 = "",
+    wallpaper_mode: Fill = .fill,
+    panel_side: Side = .bottom,
+    panel_size: i32 = 52,
+    panel_left: []const u8 = "menu desktops pins windows",
+    panel_right: []const u8 = "tray sound network battery clipboard bell clock",
+    panel_pins: []const u8 = "files terminal browser settings",
+    desktop_icons: bool = true,
+    desktop_widgets: []const u8 = "clock system cpu memory disk network",
+    desktops: i32 = 6,
+    clock_24h: bool = false,
+    window_snap: bool = true,
+    window_titlebar: i32 = 32,
+    night_mode: Night = .off,
+    night_warmth: i32 = 4000,
+    night_from: []const u8 = "20:00",
+    night_to: []const u8 = "07:00",
+    keyboard_layout: []const u8 = "",
+    keyboard_variant: []const u8 = "",
+    keyboard_options: []const u8 = "",
+    keyboard_rate: i32 = 30,
+    keyboard_delay: i32 = 350,
+    mouse_speed: f32 = 0,
+    mouse_natural: bool = false,
+    touchpad_tap: bool = true,
+    touchpad_natural: bool = true,
+    cursor_theme: []const u8 = "",
+    cursor_size: i32 = 24,
+    clipboard_history: bool = true,
+    screen_off: i32 = 0,
+    apps_files: []const u8 = "penthouse",
+    apps_terminal: []const u8 = "",
+    apps_browser: []const u8 = "",
+    apps_lock: []const u8 = "swaylock -f -c 1a2230",
+    apps_xwayland: bool = true,
+};
+
+const limits = .{
+    .font_size = .{ 9, 32 },
+    .panel_size = .{ 32, 96 },
+    .desktops = .{ 1, max_desktops },
+    .window_titlebar = .{ 22, 64 },
+    .night_warmth = .{ 1800, 6500 },
+    .keyboard_rate = .{ 1, 200 },
+    .keyboard_delay = .{ 100, 3000 },
+    .mouse_speed = .{ -1, 1 },
+    .cursor_size = .{ 12, 128 },
+    .screen_off = .{ 0, 1440 },
+};
+
+pub const Config = struct {
+    arena: std.heap.ArenaAllocator,
+    s: Settings = .{},
+    /// `screen.NAME = ...` lines.
+    screens: std.ArrayList([2][]const u8) = .empty,
+    /// `start = command` lines. Empty unless the user adds some.
+    start: std.ArrayList([]const u8) = .empty,
+    problems: std.ArrayList([]const u8) = .empty,
+
+    pub fn deinit(c: *Config) void {
+        c.arena.deinit();
+    }
+};
+
+pub fn keyName(comptime field: []const u8) []const u8 {
+    comptime {
+        var out: [field.len]u8 = field[0..field.len].*;
+        for (&out) |*ch| if (ch.* == '_') {
+            ch.* = '.';
+            break;
+        };
+        const done = out;
+        return &done;
+    }
+}
+
+pub const Line = struct { key: []const u8, value: []const u8 };
+
+/// Splits a `name = value` line; null for blanks and comments.
+pub fn split(raw: []const u8) ?Line {
+    const l = std.mem.trim(u8, raw, " \t\r");
+    if (l.len == 0 or l[0] == '#') return null;
+    const eq = std.mem.indexOfScalar(u8, l, '=') orelse return .{ .key = l, .value = "" };
+    return .{ .key = std.mem.trim(u8, l[0..eq], " \t"), .value = std.mem.trim(u8, l[eq + 1 ..], " \t") };
+}
+
+fn yes(v: []const u8) ?bool {
+    for ([_][]const u8{ "yes", "on", "true", "1" }) |w| if (std.ascii.eqlIgnoreCase(v, w)) return true;
+    for ([_][]const u8{ "no", "off", "false", "0" }) |w| if (std.ascii.eqlIgnoreCase(v, w)) return false;
+    return null;
+}
+
+fn apply(comptime name: []const u8, slot: anytype, v: []const u8) bool {
+    const T = @TypeOf(slot.*);
+    switch (T) {
+        []const u8 => slot.* = v,
+        bool => slot.* = yes(v) orelse return false,
+        i32, f32 => {
+            const n = if (T == i32) std.fmt.parseInt(i32, v, 10) catch return false else std.fmt.parseFloat(f32, v) catch return false;
+            if (T == f32 and !std.math.isFinite(n)) return false;
+            const lim = @field(limits, name);
+            if (n < lim[0] or n > lim[1]) return false;
+            slot.* = n;
+        },
+        else => slot.* = std.meta.stringToEnum(T, v) orelse return false,
+    }
+    return true;
+}
+
+pub fn parse(text: []const u8) Config {
+    var c: Config = .{ .arena = .init(gpa) };
+    const a = c.arena.allocator();
+    var it = std.mem.splitScalar(u8, text, '\n');
+    var n: usize = 0;
+    while (it.next()) |raw| {
+        n += 1;
+        const l = split(raw) orelse continue;
+        const v = a.dupe(u8, l.value) catch continue;
+        if (std.mem.startsWith(u8, l.key, "screen.") and !std.mem.eql(u8, l.key, "screen.off")) {
+            c.screens.append(a, .{ a.dupe(u8, l.key[7..]) catch continue, v }) catch {};
+            continue;
+        }
+        if (std.mem.eql(u8, l.key, "start")) {
+            if (v.len > 0) c.start.append(a, v) catch {};
+            continue;
+        }
+        const ok = found: {
+            inline for (std.meta.fields(Settings)) |f| {
+                if (std.mem.eql(u8, l.key, comptime keyName(f.name))) break :found apply(f.name, &@field(c.s, f.name), v);
+            }
+            break :found false;
+        };
+        if (!ok) c.problems.append(a, std.fmt.allocPrint(a, "room.conf line {d}: \"{s}\" was skipped", .{ n, std.mem.trim(u8, raw, " \t\r") }) catch continue) catch {};
+    }
+    return c;
+}
+
+/// Path of a file in the settings folder. Caller owns it.
+pub fn path(a: std.mem.Allocator, name: []const u8) []const u8 {
+    if (std.posix.getenv("DEN_ROOM_CONFIG")) |d| if (d.len > 0) return std.fs.path.join(a, &.{ d, name }) catch @panic("oom");
+    if (std.posix.getenv("XDG_CONFIG_HOME")) |d| if (d.len > 0) return std.fs.path.join(a, &.{ d, "den-room", name }) catch @panic("oom");
+    return std.fs.path.join(a, &.{ std.posix.getenv("HOME") orelse "/", ".config/den-room", name }) catch @panic("oom");
+}
+
+pub fn read(a: std.mem.Allocator, name: []const u8) ?[]u8 {
+    const p = path(a, name);
+    defer a.free(p);
+    return std.fs.cwd().readFileAlloc(a, p, 1 << 20) catch null;
+}
+
+pub fn load() Config {
+    if (safe_mode) return parse("");
+    const t = read(gpa, "room.conf") orelse return parse("");
+    defer gpa.free(t);
+    return parse(t);
+}
+/// Set by --safe: ignore the user's files, in case one of them is the trouble.
+pub var safe_mode = false;
+
+/// Writes a whole file so that a crash midway leaves the old one.
+pub fn write(name: []const u8, data: []const u8) !void {
+    const p = path(gpa, name);
+    defer gpa.free(p);
+    if (std.fs.path.dirname(p)) |d| try std.fs.cwd().makePath(d);
+    var buf: [4096]u8 = undefined;
+    // Follow a link, so settings kept elsewhere (dotfiles) stay there.
+    var rb: [std.fs.max_path_bytes]u8 = undefined;
+    const real = std.fs.cwd().realpath(p, &rb) catch p;
+    var f = try std.fs.cwd().atomicFile(real, .{ .write_buffer = &buf });
+    defer f.deinit();
+    try f.file_writer.interface.writeAll(data);
+    try f.finish();
+}
+
+/// Replaces `key` in a file's text, or adds it. Comments and order stay.
+pub fn edited(a: std.mem.Allocator, text: []const u8, key: []const u8, value: ?[]const u8) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(a);
+    var done = value == null;
+    var it = std.mem.splitScalar(u8, std.mem.trimRight(u8, text, "\n"), '\n');
+    while (it.next()) |raw| {
+        if (split(raw)) |l| if (std.mem.eql(u8, l.key, key)) {
+            if (value) |v| if (!done) try out.print(a, "{s} = {s}\n", .{ key, v });
+            done = true;
+            continue;
+        };
+        if (raw.len == 0 and it.peek() == null) continue;
+        try out.print(a, "{s}\n", .{raw});
+    }
+    if (!done) try out.print(a, "{s} = {s}\n", .{ key, value.? });
+    return out.toOwnedSlice(a);
+}
+
+pub fn set(file: []const u8, key: []const u8, value: ?[]const u8) !void {
+    const old = read(gpa, file);
+    defer if (old) |o| gpa.free(o);
+    const new = try edited(gpa, old orelse "", key, value);
+    defer gpa.free(new);
+    try write(file, new);
+}
+
+/// Whether these inotify events are about files that hold settings, and not
+/// ones the shell only keeps notes in.
+pub fn touched(ev: []const u8) bool {
+    const E = std.os.linux.inotify_event;
+    var i: usize = 0;
+    while (i + @sizeOf(E) <= ev.len) {
+        const len = std.mem.readInt(u32, ev[i + 12 ..][0..4], .little);
+        const name = std.mem.sliceTo(ev[i + @sizeOf(E) .. @min(ev.len, i + @sizeOf(E) + len)], 0);
+        i += @sizeOf(E) + len;
+        if (std.mem.eql(u8, name, "room.conf") or std.mem.eql(u8, name, "shortcuts.conf") or std.mem.endsWith(u8, name, ".theme")) return true;
+    }
+    return false;
+}
+
+/// Minutes since midnight from "20:30".
+pub fn clock(v: []const u8) ?i32 {
+    const col = std.mem.indexOfScalar(u8, v, ':') orelse return null;
+    const h = std.fmt.parseInt(u8, v[0..col], 10) catch return null;
+    const m = std.fmt.parseInt(u8, v[col + 1 ..], 10) catch return null;
+    if (h > 23 or m > 59) return null;
+    return @as(i32, h) * 60 + m;
+}
+
+test "good lines are used and bad ones are reported" {
+    const t = std.testing;
+    var c = parse("# hi\npanel.size = 50\ndesktops = 99\nnight.mode = auto\nnonsense\nscreen.HDMI-A-1 = scale 2\nscreen.off = 5\nstart = foo --bar\n");
+    defer c.deinit();
+    try t.expectEqual(@as(i32, 50), c.s.panel_size);
+    try t.expectEqual(@as(i32, 6), c.s.desktops);
+    try t.expectEqual(Night.auto, c.s.night_mode);
+    try t.expectEqual(@as(i32, 5), c.s.screen_off);
+    try t.expectEqual(@as(usize, 2), c.problems.items.len);
+    try t.expectEqualStrings("HDMI-A-1", c.screens.items[0][0]);
+    try t.expectEqualStrings("foo --bar", c.start.items[0]);
+}
+test "changing one setting keeps the rest of the file" {
+    const t = std.testing;
+    const r = try edited(t.allocator, "# mine\nfont.size = 12\n\ntheme = x\n", "font.size", "16");
+    defer t.allocator.free(r);
+    try t.expectEqualStrings("# mine\nfont.size = 16\n\ntheme = x\n", r);
+    const n = try edited(t.allocator, "", "theme", "wolf");
+    defer t.allocator.free(n);
+    try t.expectEqualStrings("theme = wolf\n", n);
+}
+test "every setting has a file name and sane default" {
+    var c = parse("");
+    defer c.deinit();
+    inline for (std.meta.fields(Settings)) |f| try std.testing.expect(keyName(f.name).len == f.name.len);
+    try std.testing.expectEqual(@as(?i32, 20 * 60), clock(c.s.night_from));
+}

@@ -1,0 +1,10 @@
+//! Shared by the window manager and the shell.
+pub const conf = @import("conf.zig");
+pub const theme = @import("theme.zig");
+pub const gfx = @import("gfx.zig");
+pub const text = @import("text.zig");
+pub const dbus = @import("dbus.zig");
+pub const corners = @import("corners.zig");
+test {
+    @import("std").testing.refAllDecls(@This());
+}

@@ -1,0 +1,706 @@
+//! The desktop itself: wallpaper, icons, widgets and the right-click menu.
+//! Icons and widgets are small surfaces of their own, so one changing never
+//! redraws the whole screen. Where they are put is kept in layout.conf.
+const std = @import("std");
+const wl = @import("wl.zig");
+const c = wl.c;
+const look = @import("look.zig");
+const room = @import("room.zig");
+const run = @import("run.zig");
+const sys = @import("sys.zig");
+const pop = @import("pop.zig");
+const panel = @import("panel.zig");
+const apps = @import("apps.zig");
+const notify = @import("notify.zig");
+const main = @import("main.zig");
+const common = @import("common");
+const conf = common.conf;
+const gfx = common.gfx;
+const Surf = wl.Surf;
+const Paint = wl.Paint;
+const gpa = std.heap.c_allocator;
+
+/// A screen's size in logical pixels.
+pub fn sizeOf(o: *wl.Out) [2]i32 {
+    for (room.st.screens.items) |s| if (std.mem.eql(u8, s.name, o.name)) return .{ s.w, s.h };
+    return .{ @max(320, o.w), @max(200, o.h) };
+}
+
+var dir_arena: std.heap.ArenaAllocator = .init(gpa);
+/// The user's DESKTOP, PICTURES, DOWNLOAD, DOCUMENTS, MUSIC or VIDEOS folder.
+pub fn userDir(comptime name: []const u8) []const u8 {
+    const S = struct {
+        var got: []const u8 = "";
+    };
+    if (S.got.len == 0) S.got = findDir(dir_arena.allocator(), name);
+    return S.got;
+}
+fn findDir(a: std.mem.Allocator, name: []const u8) []const u8 {
+    const home = std.posix.getenv("HOME") orelse "/";
+    const cfg = std.posix.getenv("XDG_CONFIG_HOME") orelse "";
+    const p = (if (cfg.len > 0) std.fs.path.join(a, &.{ cfg, "user-dirs.dirs" }) else std.fs.path.join(a, &.{ home, ".config/user-dirs.dirs" })) catch return home;
+    const t = std.fs.cwd().readFileAlloc(a, p, 1 << 16) catch "";
+    var kb: [40]u8 = undefined;
+    const key = std.fmt.bufPrint(&kb, "XDG_{s}_DIR", .{name}) catch return home;
+    var it = std.mem.splitScalar(u8, t, '\n');
+    while (it.next()) |raw| {
+        const l = conf.split(raw) orelse continue;
+        if (!std.mem.eql(u8, l.key, key)) continue;
+        const v = std.mem.trim(u8, l.value, "\"");
+        if (std.mem.startsWith(u8, v, "$HOME/")) return std.fs.path.join(a, &.{ home, v[6..] }) catch home;
+        if (v.len > 0 and v[0] == '/') return v;
+    }
+    const usual = [_][2][]const u8{ .{ "DESKTOP", "Desktop" }, .{ "PICTURES", "Pictures" }, .{ "DOWNLOAD", "Downloads" }, .{ "DOCUMENTS", "Documents" }, .{ "MUSIC", "Music" }, .{ "VIDEOS", "Videos" } };
+    for (usual) |u| if (std.mem.eql(u8, u[0], name)) return std.fs.path.join(a, &.{ home, u[1] }) catch home;
+    return home;
+}
+/// Opens a folder in the file manager.
+pub fn openDir(p: []const u8) void {
+    var ar = std.heap.ArenaAllocator.init(gpa);
+    defer ar.deinit();
+    const a = ar.allocator();
+    run.spawn(std.fmt.allocPrint(a, "exec {s} {s}", .{ look.cfg.s.apps_files, run.quote(a, p) }) catch return);
+}
+
+// Wallpaper
+
+extern fn ph_image(d: [*]const u8, n: c_int, w: *c_int, h: *c_int) ?[*]u8;
+extern fn ph_free(p: ?*anyopaque) void;
+
+var walls: std.ArrayList(*Surf) = .empty;
+const wall_do: wl.Do = .{ .draw = drawWall, .press = pressWall, .closed = goneWall };
+fn goneWall(s: *Surf) void {
+    remove(&walls, s);
+}
+fn remove(l: *std.ArrayList(*Surf), s: *Surf) void {
+    for (l.items, 0..) |x, i| if (x == s) {
+        _ = l.swapRemove(i);
+        return;
+    };
+}
+pub fn screens() void {
+    outer: for (wl.outs.items) |o| {
+        if (!o.ready) continue;
+        for (walls.items) |w| if (w.o.out == o) continue :outer;
+        const s = Surf.layered(.{ .name = "den-room-wall", .do = &wall_do, .layer = c.ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND, .anchor = 15, .zone = -1, .out = o, .clear = false, .still = true }) orelse continue;
+        walls.append(gpa, s) catch {};
+    }
+    place();
+}
+fn drawWall(_: *Surf, p: *Paint) void {
+    if (!wallpaper(&p.cv, look.cfg.s.wallpaper, look.cfg.s.wallpaper_mode)) look.scene(&p.cv);
+}
+/// Draws a picture over a whole canvas. False when it can't be read.
+pub fn wallpaper(cv: *gfx.Canvas, name: []const u8, mode: conf.Fill) bool {
+    if (name.len == 0) return false;
+    const f = std.fs.cwd().openFile(name, .{}) catch return false;
+    defer f.close();
+    const t = f.readToEndAlloc(gpa, 128 << 20) catch return false;
+    defer gpa.free(t);
+    var iw: c_int = 0;
+    var ih: c_int = 0;
+    const px = ph_image(t.ptr, @intCast(t.len), &iw, &ih) orelse return false;
+    defer ph_free(px);
+    const W: f32 = @floatFromInt(cv.w);
+    const H: f32 = @floatFromInt(cv.h);
+    const fw: f32 = @floatFromInt(iw);
+    const fh: f32 = @floatFromInt(ih);
+    // Picture pixels per screen pixel.
+    const k: f32 = switch (mode) {
+        .fill => @min(fw / W, fh / H),
+        .fit => @max(fw / W, fh / H),
+        .center, .tile => 1,
+    };
+    const ox = (fw - W * k) / 2;
+    const oy = (fh - H * k) / 2;
+    const w: usize = @intCast(cv.w);
+    for (0..@intCast(cv.h)) |y| {
+        const row = cv.px[y * w ..][0..w];
+        for (row, 0..) |*d, x| {
+            var sx = @as(f32, @floatFromInt(x)) * k + (if (mode == .tile) 0 else ox);
+            var sy = @as(f32, @floatFromInt(y)) * k + (if (mode == .tile) 0 else oy);
+            if (mode == .tile) {
+                sx = @mod(sx, fw);
+                sy = @mod(sy, fh);
+            }
+            if (sx < 0 or sy < 0 or sx >= fw or sy >= fh) {
+                d.* = look.th.scene_bottom;
+                continue;
+            }
+            d.* = sample(px, iw, ih, sx, sy, k);
+        }
+    }
+    return true;
+}
+fn sample(px: [*]const u8, w: i32, h: i32, x: f32, y: f32, k: f32) u32 {
+    var s: [3]f32 = .{ 0, 0, 0 };
+    if (k > 1.05) {
+        // Shrinking: the average of everything under the pixel.
+        const x0: i32 = @intFromFloat(x);
+        const y0: i32 = @intFromFloat(y);
+        const x1 = @min(w, @max(x0 + 1, @as(i32, @intFromFloat(x + k))));
+        const y1 = @min(h, @max(y0 + 1, @as(i32, @intFromFloat(y + k))));
+        var j = y0;
+        while (j < y1) : (j += 1) {
+            var i = x0;
+            while (i < x1) : (i += 1) {
+                const q = px[@as(usize, @intCast(j * w + i)) * 4 ..];
+                for (0..3) |n| s[n] += @floatFromInt(q[n]);
+            }
+        }
+        const n: f32 = @floatFromInt((x1 - x0) * (y1 - y0));
+        for (&s) |*v| v.* /= n;
+    } else {
+        const x0: i32 = @intFromFloat(x);
+        const y0: i32 = @intFromFloat(y);
+        const fx = x - @floor(x);
+        const fy = y - @floor(y);
+        const x1 = @min(w - 1, x0 + 1);
+        const y1 = @min(h - 1, y0 + 1);
+        for ([_]struct { i32, i32, f32 }{ .{ x0, y0, (1 - fx) * (1 - fy) }, .{ x1, y0, fx * (1 - fy) }, .{ x0, y1, (1 - fx) * fy }, .{ x1, y1, fx * fy } }) |q| {
+            const at = px[@as(usize, @intCast(q[1] * w + q[0])) * 4 ..];
+            for (0..3) |n| s[n] += @as(f32, @floatFromInt(at[n])) * q[2];
+        }
+    }
+    return @as(u32, @intFromFloat(@min(255, s[0]))) << 16 | @as(u32, @intFromFloat(@min(255, s[1]))) << 8 | @as(u32, @intFromFloat(@min(255, s[2])));
+}
+fn pressWall(s: *Surf, b: u32, x: f32, y: f32) void {
+    panel.here = s.o.out.?.name;
+    select(null);
+    if (b == c.BTN_RIGHT) deskMenu(@intFromFloat(x), @intFromFloat(y));
+}
+
+// Things that can be dragged and stay where they are put
+
+const Kind = enum { clock, system, cpu, memory, disk, network, icon };
+const Thing = struct {
+    kind: Kind,
+    /// "widget.cpu" or "icon.NAME": its line in layout.conf.
+    key: []const u8,
+    name: []const u8 = "",
+    path: []const u8 = "",
+    icon: []const u8 = "",
+    exec: []const u8 = "",
+    dir: bool = false,
+    surf: ?*Surf = null,
+    w: i32,
+    h: i32,
+    // Where the window manager has it, and where it should go.
+    x: i32 = 0,
+    y: i32 = 0,
+    want: [2]i32 = .{ 0, 0 },
+    sent: [2]i32 = .{ 0, 0 },
+    flying: bool = false,
+    down: ?[2]f32 = null,
+    dragged: bool = false,
+    clicked: i64 = 0,
+
+    fn free(t: *Thing) void {
+        if (t.surf) |s| s.close();
+        for ([_][]const u8{ t.key, t.name, t.path, t.icon, t.exec }) |s| if (s.len > 0) gpa.free(s);
+        gpa.destroy(t);
+    }
+    fn go(t: *Thing) void {
+        const s = t.surf orelse return;
+        if (t.flying) return;
+        if (t.want[0] == t.sent[0] and t.want[1] == t.sent[1]) return;
+        t.sent = t.want;
+        t.flying = true;
+        s.move(.{ t.sent[1], 0, 0, t.sent[0] });
+        // Until this answer, mouse positions still count from the old place.
+        const cb = c.wl_display_sync(wl.display);
+        _ = c.wl_callback_add_listener(cb, &landed, s);
+    }
+};
+const landed: c.wl_callback_listener = .{ .done = onLanded };
+fn onLanded(d: ?*anyopaque, cb: ?*c.wl_callback, _: u32) callconv(.c) void {
+    c.wl_callback_destroy(cb);
+    for (things.items) |t| if (t.surf != null and @as(?*anyopaque, t.surf) == d) {
+        t.flying = false;
+        t.x = t.sent[0];
+        t.y = t.sent[1];
+        t.go();
+        return;
+    };
+}
+var things: std.ArrayList(*Thing) = .empty;
+var selected: ?*Thing = null;
+const thing_do: wl.Do = .{ .draw = drawThing, .press = pressThing, .motion = moveThing, .release = letThing, .leave = leaveThing, .closed = goneThing };
+fn goneThing(s: *Surf) void {
+    s.ctx(Thing).surf = null;
+}
+fn select(t: ?*Thing) void {
+    if (selected == t) return;
+    const old = selected;
+    selected = t;
+    for ([_]?*Thing{ old, t }) |x| if (x) |y| if (y.surf) |s| s.redraw();
+}
+pub const all_widgets = [_][]const u8{ "clock", "system", "cpu", "memory", "disk", "network" };
+const WW = 300;
+fn heightOf(k: Kind) i32 {
+    return switch (k) {
+        .clock => 112,
+        .system => 156,
+        .cpu => if (sys.cores > 16) 176 else 140,
+        .memory => if (sys.swap_all > 0) 118 else 80,
+        .disk => 84,
+        .network => 142,
+        .icon => 96,
+    };
+}
+fn has(list: []const u8, name: []const u8) bool {
+    var it = std.mem.tokenizeScalar(u8, list, ' ');
+    while (it.next()) |x| if (std.mem.eql(u8, x, name)) return true;
+    return false;
+}
+pub fn hasWidget(name: []const u8) bool {
+    return has(look.cfg.s.desktop_widgets, name);
+}
+
+/// Reads the settings and the Desktop folder again.
+pub fn rebuild(all: bool) void {
+    selected = null;
+    if (all) for (walls.items) |w| w.redraw();
+    for (things.items) |t| t.free();
+    things.clearRetainingCapacity();
+    var it = std.mem.tokenizeScalar(u8, look.cfg.s.desktop_widgets, ' ');
+    while (it.next()) |n| {
+        const k = std.meta.stringToEnum(Kind, n) orelse continue;
+        if (k == .icon) continue;
+        add(.{ .kind = k, .key = std.fmt.allocPrint(gpa, "widget.{s}", .{n}) catch continue, .w = WW, .h = heightOf(k) });
+    }
+    if (look.cfg.s.desktop_icons) readDesktop();
+    place();
+}
+fn add(t: Thing) void {
+    const x = gpa.create(Thing) catch return;
+    x.* = t;
+    things.append(gpa, x) catch {};
+}
+fn dupe(s: []const u8) []const u8 {
+    return if (s.len == 0) "" else gpa.dupe(u8, s) catch "";
+}
+const IW = 100;
+fn icon(name: []const u8, path: []const u8, pic: []const u8, exec: []const u8, dir: bool) void {
+    var k: std.ArrayList(u8) = .empty;
+    k.appendSlice(gpa, "icon.") catch return;
+    // A name may hold anything; the file's lines may not.
+    for (std.fs.path.basename(path)) |ch| if (ch == '=' or ch == '%' or ch == '#' or ch < 32) k.print(gpa, "%{x:0>2}", .{ch}) catch {} else k.append(gpa, ch) catch {};
+    add(.{ .kind = .icon, .key = k.toOwnedSlice(gpa) catch return, .name = dupe(name), .path = dupe(path), .icon = dupe(pic), .exec = dupe(exec), .dir = dir, .w = IW, .h = 96 });
+}
+fn readDesktop() void {
+    const home = std.posix.getenv("HOME") orelse "/";
+    icon("Home", home, "", "", true);
+    icon("Trash", "trash:", "", "", true);
+    const dir = userDir("DESKTOP");
+    // Some set the Desktop to be the home folder itself; that is no desktop.
+    if (std.mem.eql(u8, std.mem.trimRight(u8, dir, "/"), home)) return;
+    var ar = std.heap.ArenaAllocator.init(gpa);
+    defer ar.deinit();
+    const a = ar.allocator();
+    var d = std.fs.cwd().openDir(dir, .{ .iterate = true }) catch return;
+    defer d.close();
+    const E = struct { n: []const u8, dir: bool };
+    var l: std.ArrayList(E) = .empty;
+    var it = d.iterate();
+    while (it.next() catch null) |e| {
+        if (e.name[0] == '.' or l.items.len >= 200) continue;
+        const is_dir = if (e.kind == .directory) true else if (e.kind == .sym_link) (if (d.statFile(e.name)) |s| s.kind == .directory else |_| false) else false;
+        l.append(a, .{ .n = a.dupe(u8, e.name) catch continue, .dir = is_dir }) catch {};
+    }
+    std.mem.sort(E, l.items, {}, struct {
+        fn lt(_: void, x: E, y: E) bool {
+            return if (x.dir != y.dir) x.dir else std.ascii.lessThanIgnoreCase(x.n, y.n);
+        }
+    }.lt);
+    for (l.items) |e| {
+        const p = std.fs.path.join(a, &.{ dir, e.n }) catch continue;
+        if (!e.dir and std.mem.endsWith(u8, e.n, ".desktop")) if (apps.parse(a, e.n, d.readFileAlloc(a, e.n, 256 << 10) catch "")) |x| {
+            icon(x.name, p, x.icon, x.exec, false);
+            continue;
+        };
+        icon(e.n, p, "", "", e.dir);
+    }
+}
+/// The Desktop folder changed.
+pub fn refresh(_: usize) void {
+    rebuild(false);
+}
+fn mainOut() ?*wl.Out {
+    // The screen at the top left is where icons and widgets live.
+    var best: ?*wl.Out = null;
+    var bx: i32 = std.math.maxInt(i32);
+    for (wl.outs.items) |o| {
+        if (!o.ready) continue;
+        for (room.st.screens.items) |s| if (std.mem.eql(u8, s.name, o.name) and s.x + s.y < bx) {
+            best = o;
+            bx = s.x + s.y;
+        };
+    }
+    return best;
+}
+/// Puts everything where the user left it, and what is new in free spots.
+pub fn place() void {
+    const o = mainOut() orelse return;
+    const z = sizeOf(o);
+    const a = panel.area(o);
+    const saved = conf.read(gpa, "layout.conf") orelse gpa.dupe(u8, "") catch return;
+    defer gpa.free(saved);
+    var wx = a.x + a.w - WW - 10;
+    var wy = a.y + 8;
+    for (things.items) |t| {
+        const spot = if (conf.safe_mode) null else find(saved, t.key);
+        if (spot) |s| {
+            t.want = s;
+        } else if (t.kind != .icon) {
+            if (wy + t.h > a.y + a.h and wy > a.y + 8) {
+                wy = a.y + 8;
+                wx -= WW + 12;
+            }
+            t.want = .{ wx, wy };
+            wy += t.h + 12;
+        } else continue;
+        // A smaller screen must not hide anything, but the saved spot stays.
+        t.want = .{ std.math.clamp(t.want[0], 0, @max(0, z[0] - t.w)), std.math.clamp(t.want[1], a.y - 6, @max(a.y, a.y + a.h + 6 - t.h)) };
+    }
+    const rows = @max(1, @divTrunc(a.h, 100));
+    var cell: i32 = 0;
+    for (things.items) |t| {
+        if (t.kind != .icon or (!conf.safe_mode and find(saved, t.key) != null)) continue;
+        while (cell < 1000) : (cell += 1) {
+            const x = a.x + 6 + @divTrunc(cell, rows) * 104;
+            const y = a.y + 4 + @mod(cell, rows) * 100;
+            const taken = for (things.items) |q| {
+                if (q == t or (q.kind == .icon and find(saved, q.key) == null)) continue;
+                if (@abs(q.want[0] - x) < 60 and @abs(q.want[1] - y) < 60 and q.kind == .icon) break true;
+            } else false;
+            if (taken) continue;
+            t.want = .{ @min(x, z[0] - t.w), y };
+            cell += 1;
+            break;
+        }
+    }
+    for (things.items) |t| {
+        if (t.surf == null) {
+            t.x = t.want[0];
+            t.y = t.want[1];
+            t.sent = t.want;
+            t.surf = Surf.layered(.{ .name = if (t.kind == .icon) "den-room-icon" else "den-room-widget", .do = &thing_do, .layer = c.ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM, .w = t.w, .h = t.h, .anchor = c.ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | c.ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT, .zone = -1, .margin = .{ t.y, 0, 0, t.x }, .out = o, .still = t.kind == .icon, .ctx = t });
+        } else t.go();
+    }
+}
+fn find(text: []const u8, key: []const u8) ?[2]i32 {
+    var it = std.mem.splitScalar(u8, text, '\n');
+    while (it.next()) |raw| {
+        const l = conf.split(raw) orelse continue;
+        if (!std.mem.eql(u8, l.key, key)) continue;
+        var w = std.mem.tokenizeScalar(u8, l.value, ' ');
+        const x = std.fmt.parseInt(i16, w.next() orelse return null, 10) catch return null;
+        const y = std.fmt.parseInt(i16, w.next() orelse return null, 10) catch return null;
+        return .{ x, y };
+    }
+    return null;
+}
+
+fn pressThing(s: *Surf, b: u32, x: f32, y: f32) void {
+    const t = s.ctx(Thing);
+    panel.here = s.o.out.?.name;
+    select(if (t.kind == .icon) t else null);
+    if (b == c.BTN_LEFT) {
+        t.down = .{ x, y };
+        t.dragged = false;
+    } else if (b == c.BTN_RIGHT) thingMenu(t, t.x + @as(i32, @intFromFloat(x)), t.y + @as(i32, @intFromFloat(y)));
+}
+fn moveThing(s: *Surf, x: f32, y: f32) void {
+    const t = s.ctx(Thing);
+    const d = t.down orelse return;
+    if (!t.dragged and @abs(x - d[0]) + @abs(y - d[1]) < 6) return;
+    t.dragged = true;
+    const z = sizeOf(s.o.out.?);
+    t.want = .{ std.math.clamp(t.x + @as(i32, @intFromFloat(x - d[0])), 0, @max(0, z[0] - t.w)), std.math.clamp(t.y + @as(i32, @intFromFloat(y - d[1])), 0, @max(0, z[1] - t.h)) };
+    t.go();
+}
+fn letThing(s: *Surf, b: u32, _: f32, _: f32) void {
+    const t = s.ctx(Thing);
+    if (b != c.BTN_LEFT or t.down == null) return;
+    t.down = null;
+    if (t.dragged) {
+        // Line up neatly without jumping far.
+        const g: i32 = if (t.kind == .icon) 4 else 2;
+        t.want = .{ @divTrunc(t.want[0] + @divTrunc(g, 2), g) * g, @divTrunc(t.want[1] + @divTrunc(g, 2), g) * g };
+        t.go();
+        var b2: [40]u8 = undefined;
+        conf.set("layout.conf", t.key, std.fmt.bufPrint(&b2, "{d} {d}", .{ t.want[0], t.want[1] }) catch return) catch {};
+        return;
+    }
+    if (t.kind != .icon) return;
+    const now = std.time.milliTimestamp();
+    if (now - t.clicked < 450) {
+        t.clicked = 0;
+        open(t);
+    } else t.clicked = now;
+}
+fn leaveThing(s: *Surf) void {
+    s.ctx(Thing).down = null;
+}
+fn open(t: *Thing) void {
+    if (t.exec.len > 0) return run.spawn(t.exec);
+    if (t.dir) return openDir(t.path);
+    var ar = std.heap.ArenaAllocator.init(gpa);
+    defer ar.deinit();
+    const a = ar.allocator();
+    run.spawn(std.fmt.allocPrint(a, "exec xdg-open {s}", .{run.quote(a, t.path)}) catch return);
+}
+
+// Menus
+
+var menu_thing: []const u8 = "";
+fn picked() ?*Thing {
+    for (things.items) |t| if (std.mem.eql(u8, t.key, menu_thing)) return t;
+    return null;
+}
+fn thingMenu(t: *Thing, x: i32, y: i32) void {
+    const a = pop.fresh();
+    menu_thing = a.dupe(u8, t.key) catch return;
+    if (t.kind == .icon) {
+        pop.add(.{ .label = "Open", .go = menuOpen });
+        const real = t.path[0] == '/' and !std.mem.eql(u8, t.name, "Home");
+        if (real) {
+            pop.add(.{ .label = "Show in Den Penthouse", .go = menuShow });
+            pop.add(.{ .label = "", .line = true });
+            pop.add(.{ .label = "Move to trash", .go = menuTrash, .danger = true });
+        }
+    } else {
+        pop.add(.{ .label = "Take this off the desktop", .go = menuHide });
+        pop.add(.{ .label = "Back to its usual spot", .go = menuReset });
+        pop.add(.{ .label = "", .line = true });
+        pop.add(.{ .label = "Desktop settings", .sign = .gear, .go = panel.openSettings, .arg = 3 });
+    }
+    pop.show(x, y, false);
+}
+fn menuOpen(_: usize) void {
+    if (picked()) |t| open(t);
+}
+fn menuShow(_: usize) void {
+    openDir(userDir("DESKTOP"));
+}
+fn menuTrash(_: usize) void {
+    const t = picked() orelse return;
+    var ar = std.heap.ArenaAllocator.init(gpa);
+    defer ar.deinit();
+    const a = ar.allocator();
+    run.ask(std.fmt.allocPrint(a, "gio trash {s} 2>&1", .{run.quote(a, t.path)}) catch return, "", 0, onTrash);
+}
+fn onTrash(t: []const u8, _: usize) void {
+    if (t.len > 0) notify.say("user-trash", "It was not moved to the trash", std.mem.trim(u8, t, "\n "), "");
+}
+fn menuHide(_: usize) void {
+    if (picked()) |t| toggleWidget(t.key[7..]);
+}
+fn menuReset(_: usize) void {
+    const t = picked() orelse return;
+    conf.set("layout.conf", t.key, null) catch {};
+    place();
+}
+pub fn toggleWidget(name: []const u8) void {
+    var o: std.ArrayList(u8) = .empty;
+    defer o.deinit(gpa);
+    const had = hasWidget(name);
+    // In the usual order, whatever order they were chosen in.
+    for (all_widgets) |w| {
+        const on = if (std.mem.eql(u8, w, name)) !had else hasWidget(w);
+        if (on) o.print(gpa, "{s}{s}", .{ if (o.items.len > 0) " " else "", w }) catch {};
+    }
+    main.save("desktop.widgets", o.items);
+}
+fn deskMenu(x: i32, y: i32) void {
+    _ = pop.fresh();
+    pop.add(.{ .label = "Open Den Penthouse", .sign = .paw, .go = doing("files") });
+    pop.add(.{ .label = "Open a terminal", .sign = .terminal, .go = doing("terminal") });
+    pop.add(.{ .label = "New folder", .go = newFolder });
+    pop.add(.{ .label = "", .line = true });
+    pop.add(.{ .label = "Wallpaper and colours", .sign = .screen, .go = panel.openSettings, .arg = 2 });
+    pop.add(.{ .label = "Widgets", .go = widgetMenu, .more = true });
+    pop.add(.{ .label = "Desktop icons", .ticked = look.cfg.s.desktop_icons, .go = flipIcons });
+    pop.add(.{ .label = "Line everything up again", .go = tidy });
+    pop.add(.{ .label = "Settings", .sign = .gear, .go = panel.openSettings });
+    pop.add(.{ .label = "", .line = true });
+    pop.add(.{ .label = "Restart the shell (windows stay)", .sign = .restart, .go = panel.restart });
+    pop.add(.{ .label = "Leave...", .sign = .power, .go = leave });
+    menu_xy = .{ x, y };
+    pop.show(x, y, false);
+}
+var menu_xy: [2]i32 = .{ 0, 0 };
+fn doing(comptime what: []const u8) *const fn (usize) void {
+    return struct {
+        fn f(_: usize) void {
+            room.send("do " ++ what, .{});
+        }
+    }.f;
+}
+fn leave(_: usize) void {
+    @import("power.zig").open();
+}
+fn flipIcons(_: usize) void {
+    main.save("desktop.icons", if (look.cfg.s.desktop_icons) "no" else "yes");
+}
+fn widgetMenu(_: usize) void {
+    _ = pop.fresh();
+    for (all_widgets, [_][]const u8{ "Clock", "System", "Processor cores", "Memory", "Disk", "Network" }, 0..) |w, l, i| pop.add(.{ .label = l, .ticked = hasWidget(w), .go = flipWidget, .arg = i });
+    pop.show(menu_xy[0], menu_xy[1], false);
+}
+fn flipWidget(i: usize) void {
+    toggleWidget(all_widgets[i]);
+}
+fn tidy(_: usize) void {
+    conf.write("layout.conf", "") catch {};
+    place();
+}
+fn newFolder(_: usize) void {
+    var d = std.fs.cwd().openDir(userDir("DESKTOP"), .{}) catch return;
+    defer d.close();
+    var b: [40]u8 = undefined;
+    var i: u32 = 1;
+    while (i < 100) : (i += 1) {
+        const n = if (i == 1) "New folder" else std.fmt.bufPrint(&b, "New folder {d}", .{i}) catch return;
+        d.makeDir(n) catch |e| if (e == error.PathAlreadyExists) continue;
+        return;
+    }
+}
+
+// Drawing
+
+/// Redraws widgets showing numbers, or the clock.
+pub fn tick(clock: bool) void {
+    for (things.items) |t| {
+        const mine = switch (t.kind) {
+            .icon => false,
+            .clock => clock,
+            .system => clock,
+            else => !clock,
+        };
+        if (mine) if (t.surf) |s| s.redraw();
+    }
+}
+/// Whether anything needs the processor and memory numbers.
+pub fn wantsNumbers() bool {
+    for (things.items) |t| if (t.kind != .icon and t.kind != .clock) return true;
+    return false;
+}
+pub fn redraw() void {
+    for (things.items) |t| if (t.surf) |s| s.redraw();
+}
+fn drawThing(s: *Surf, p: *Paint) void {
+    const t = s.ctx(Thing);
+    if (t.kind == .icon) return drawIcon(t, p);
+    const th = &look.th;
+    look.card(p, .{ .w = s.w, .h = s.h }, false);
+    var b: [120]u8 = undefined;
+    var b2: [40]u8 = undefined;
+    var b3: [40]u8 = undefined;
+    const f = look.font();
+    const w = s.w;
+    switch (t.kind) {
+        .clock => {
+            _ = p.text(.{ .y = 14, .w = w, .h = 52 }, main.timeText(&b, false), 42, th.text, .{ .center = true, .bold = true });
+            _ = p.text(.{ .y = 72, .w = w, .h = 24 }, main.longDate(&b), f + 1, th.accent, .{ .center = true });
+        },
+        .system => {
+            title(p, "System", "", w);
+            const up = sys.uptime / 60;
+            const rows = [_][2][]const u8{
+                .{ "OS", main.osName() },
+                .{ "Desktop", "Den Penthouse Room " ++ @import("options").version },
+                .{ "Kernel", main.kernel() },
+                .{ "Up", if (up >= 1440) std.fmt.bufPrint(&b, "{d} d {d} h", .{ up / 1440, up % 1440 / 60 }) catch "" else std.fmt.bufPrint(&b, "{d} h {d} min", .{ up / 60, up % 60 }) catch "" },
+            };
+            for (rows, 0..) |r, i| {
+                const y = 42 + @as(i32, @intCast(i)) * 25;
+                _ = p.text(.{ .x = 18, .y = y, .w = 70, .h = 24 }, r[0], f - 1, th.dim, .{});
+                _ = p.text(.{ .x = 88, .y = y, .w = w - 104, .h = 24 }, r[1], f - 1, th.text, .{});
+            }
+        },
+        .cpu => {
+            title(p, "Processor", std.fmt.bufPrint(&b, "{d:.0}%", .{sys.total * 100}) catch "", w);
+            const n: i32 = @intCast(@max(1, sys.cores));
+            const lines: i32 = if (n > 16) 2 else 1;
+            const per = @divTrunc(n + lines - 1, lines);
+            const step = @as(f32, @floatFromInt(w - 36)) / @as(f32, @floatFromInt(per));
+            const ch: i32 = if (lines == 2) 50 else 66;
+            for (0..sys.cores) |i| {
+                const k: i32 = @intCast(i);
+                const x: i32 = 18 + @as(i32, @intFromFloat(@as(f32, @floatFromInt(@mod(k, per))) * step));
+                const x2: i32 = 18 + @as(i32, @intFromFloat(@as(f32, @floatFromInt(@mod(k, per) + 1)) * step));
+                const y = 42 + @divTrunc(k, per) * (ch + 12);
+                look.column(p, .{ .x = x, .y = y, .w = @max(2, @min(26, x2 - x - 4)), .h = ch }, sys.core[i], look.level(sys.core[i]));
+                if (per <= 16 and lines == 1) _ = p.text(.{ .x = x - 4, .y = y + ch + 1, .w = @min(34, x2 - x + 4), .h = 18 }, std.fmt.bufPrint(&b, "{d}", .{i + 1}) catch "", 10, th.dim, .{ .center = true });
+            }
+        },
+        .memory => {
+            title(p, "Memory", std.fmt.bufPrint(&b, "{s} of {s}", .{ sys.size(&b2, @floatFromInt(sys.mem_used)), sys.size(&b3, @floatFromInt(sys.mem_all)) }) catch "", w);
+            const v = ratio(sys.mem_used, sys.mem_all);
+            look.bar(p, .{ .x = 18, .y = 46, .w = w - 36, .h = 14 }, v, look.level(v));
+            if (sys.swap_all > 0) {
+                const sv = ratio(sys.swap_used, sys.swap_all);
+                _ = p.text(.{ .x = 18, .y = 66, .w = 100, .h = 22 }, "Swap", f - 2, th.dim, .{});
+                _ = p.text(.{ .x = 100, .y = 66, .w = w - 118, .h = 22 }, std.fmt.bufPrint(&b, "{s} of {s}", .{ sys.size(&b2, @floatFromInt(sys.swap_used)), sys.size(&b3, @floatFromInt(sys.swap_all)) }) catch "", f - 2, th.dim, .{ .right = true });
+                look.bar(p, .{ .x = 18, .y = 90, .w = w - 36, .h = 10 }, sv, look.level(sv));
+            }
+        },
+        .disk => {
+            title(p, "Disk", std.fmt.bufPrint(&b, "{s} free", .{sys.size(&b2, @floatFromInt(sys.disk_free))}) catch "", w);
+            const v = ratio(sys.disk_used, sys.disk_all);
+            look.bar(p, .{ .x = 18, .y = 48, .w = w - 36, .h = 14 }, v, look.level(v));
+        },
+        .network => {
+            title(p, "Network", "", w);
+            _ = p.text(.{ .x = 100, .y = 10, .w = w - 118, .h = 26 }, std.fmt.bufPrint(&b, "↓ {s}/s   ↑ {s}/s", .{ sys.size(&b2, sys.down), sys.size(&b3, sys.up) }) catch "", f - 1, th.dim, .{ .right = true });
+            const g: gfx.Rect = .{ .x = 18, .y = 44, .w = w - 36, .h = 84 };
+            p.fill(.{ .x = g.x, .y = g.y + g.h, .w = g.w, .h = 1 }, th.line);
+            var top: f32 = 10 * 1024;
+            for (sys.hist) |h| top = @max(top, @max(h[0], h[1]));
+            for ([_]u32{ th.accent, th.alert_shine }, 0..) |col, j| for (0..sys.hist_len - 1) |i| {
+                const X = struct {
+                    fn x(q: gfx.Rect, n: usize) f32 {
+                        return @as(f32, @floatFromInt(q.x)) + @as(f32, @floatFromInt(q.w)) * @as(f32, @floatFromInt(n)) / (sys.hist_len - 1);
+                    }
+                    fn y(q: gfx.Rect, v: f32) f32 {
+                        return @as(f32, @floatFromInt(q.y + q.h)) - 1 - v * @as(f32, @floatFromInt(q.h - 4));
+                    }
+                };
+                p.line(X.x(g, i), X.y(g, sys.hist[i][j] / top), X.x(g, i + 1), X.y(g, sys.hist[i + 1][j] / top), 1.8, col);
+            };
+        },
+        .icon => unreachable,
+    }
+}
+fn ratio(a: u64, b: u64) f32 {
+    return @as(f32, @floatFromInt(a)) / @as(f32, @floatFromInt(@max(1, b)));
+}
+fn title(p: *Paint, a: []const u8, b: []const u8, w: i32) void {
+    _ = p.text(.{ .x = 18, .y = 10, .w = 120, .h = 26 }, a, look.font() + 1, look.th.accent, .{ .bold = true });
+    _ = p.text(.{ .x = 100, .y = 10, .w = w - 118, .h = 26 }, b, look.font() - 1, look.th.text, .{ .right = true });
+}
+fn drawIcon(t: *Thing, p: *Paint) void {
+    const on = selected == t;
+    if (on) {
+        p.shade(.{ .w = t.w, .h = t.h }, look.th.accent_deep, 120);
+        p.shade(.{ .y = t.h - 2, .w = t.w, .h = 2 }, look.th.accent, 256);
+    }
+    const x = @divTrunc(t.w - 46, 2);
+    if (t.icon.len > 0) apps.drawIcon(p, t.icon, t.name, x, 6, 46) else if (std.mem.eql(u8, t.path, "trash:")) p.icon(.trash, x, 6, 46, look.th.accent) else if (std.mem.eql(u8, t.name, "Home")) p.icon(.home, x, 6, 46, look.th.accent) else if (t.dir) p.icon(.folder, x, 6, 46, gfx.folder_col) else {
+        const e = std.fs.path.extension(t.name);
+        const sym: gfx.Icon = for ([_]struct { []const u8, gfx.Icon }{ .{ ".png .jpg .jpeg .gif .webp .svg .bmp", .picture }, .{ ".mp3 .flac .ogg .wav .m4a .opus", .music }, .{ ".mp4 .mkv .webm .mov .avi", .video }, .{ ".zip .gz .xz .7z .rar .tar .deb", .archive }, .{ ".sh .py .zig .c .js .html .rs", .code } }) |k| {
+            if (e.len > 1) if (std.ascii.indexOfIgnoreCase(k[0], e)) |i| if (i + e.len == k[0].len or k[0][i + e.len] == ' ') break k[1];
+        } else .document;
+        gfx.fileIcon(&p.cv, sym, p.n(x), p.n(6), p.n(46), look.th.accent, look.th.raised);
+    }
+    var lines: [2][]const u8 = undefined;
+    const n = pop.wrap(p, t.name, look.font() - 1, t.w - 6, &lines);
+    for (lines[0..n], 0..) |l, i| {
+        const r: gfx.Rect = .{ .x = 3, .y = 55 + @as(i32, @intCast(i)) * 18, .w = t.w - 6, .h = 18 };
+        // A dark edge, so names read on any wallpaper.
+        for ([_][2]i32{ .{ 1, 1 }, .{ -1, 1 }, .{ 1, -1 }, .{ -1, -1 } }) |d| _ = p.text(.{ .x = r.x + d[0], .y = r.y + d[1], .w = r.w, .h = r.h }, l, look.font() - 1, 0x000000, .{ .center = true });
+        _ = p.text(r, l, look.font() - 1, 0xffffff, .{ .center = true });
+    }
+}
