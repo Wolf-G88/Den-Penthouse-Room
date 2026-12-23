@@ -110,20 +110,26 @@ fn saved(dir: []const u8, name: []const u8) void {
 }
 
 /// One line of text that can be changed.
-const Line = struct {
+pub const Line = struct {
     t: std.ArrayList(u8) = .empty,
     at: usize = 0,
     /// All of it is marked: typing replaces it.
     all: bool = false,
+    /// Except this much at the end, such as ".txt".
+    tail: usize = 0,
 
-    fn set(l: *Line, s: []const u8) void {
+    pub fn set(l: *Line, s: []const u8) void {
         l.t.clearRetainingCapacity();
         l.t.appendSlice(gpa, s) catch {};
         l.at = l.t.items.len;
         l.all = false;
+        l.tail = 0;
     }
     fn wipe(l: *Line) void {
-        if (l.all) l.set("");
+        if (!l.all) return;
+        l.t.replaceRangeAssumeCapacity(0, l.t.items.len - l.tail, "");
+        l.at = 0;
+        l.all = false;
     }
     fn put(l: *Line, s: []const u8) void {
         l.wipe();
@@ -147,7 +153,7 @@ const Line = struct {
         return i;
     }
     /// Whether the text changed.
-    fn key(l: *Line, k: wl.Key) bool {
+    pub fn key(l: *Line, k: wl.Key) bool {
         const was_all = l.all;
         switch (k.sym) {
             c.XKB_KEY_BackSpace, c.XKB_KEY_Delete => {
@@ -162,11 +168,12 @@ const Line = struct {
                 return a != b;
             },
             c.XKB_KEY_Left => l.at = if (was_all) 0 else l.back(),
-            c.XKB_KEY_Right => l.at = if (was_all) l.t.items.len else l.next(),
+            c.XKB_KEY_Right => l.at = if (was_all) l.t.items.len - l.tail else l.next(),
             c.XKB_KEY_Home => l.at = 0,
             c.XKB_KEY_End => l.at = l.t.items.len,
             c.XKB_KEY_a, c.XKB_KEY_A => if (k.mods.ctrl) {
                 l.all = l.t.items.len > 0;
+                l.tail = 0;
                 return false;
             } else {
                 l.put(k.text);

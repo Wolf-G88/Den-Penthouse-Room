@@ -100,7 +100,7 @@ pub fn parse(a: std.mem.Allocator, id: []const u8, t: []const u8) ?App {
     return if (x.name.len == 0 or x.exec.len == 0) null else x;
 }
 /// Drops the %f, %U and so on.
-fn clean(a: std.mem.Allocator, s: []const u8) []const u8 {
+pub fn clean(a: std.mem.Allocator, s: []const u8) []const u8 {
     var o: std.ArrayList(u8) = .empty;
     var i: usize = 0;
     while (i < s.len) : (i += 1) {

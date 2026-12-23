@@ -10,6 +10,8 @@ const run = @import("run.zig");
 const sys = @import("sys.zig");
 const pop = @import("pop.zig");
 const panel = @import("panel.zig");
+const files = @import("files.zig");
+const clip = @import("clip.zig");
 const apps = @import("apps.zig");
 const notify = @import("notify.zig");
 const main = @import("main.zig");
@@ -437,12 +439,27 @@ fn saveIcons(_: usize) void {
     var b: [8]u8 = undefined;
     main.save("desktop.icon_size", std.fmt.bufPrint(&b, "{d}", .{look.cfg.s.desktop_icon_size}) catch return);
 }
-fn icon(name: []const u8, path: []const u8, pic: []const u8, exec: []const u8, dir: bool) void {
+fn keyOf(path: []const u8) ![]const u8 {
     var k: std.ArrayList(u8) = .empty;
-    k.appendSlice(gpa, "icon.") catch return;
+    try k.appendSlice(gpa, "icon.");
     // A name may hold anything; the file's lines may not.
-    for (std.fs.path.basename(path)) |ch| if (ch == '=' or ch == '%' or ch == '#' or ch < 32) k.print(gpa, "%{x:0>2}", .{ch}) catch {} else k.append(gpa, ch) catch {};
-    add(.{ .kind = .icon, .key = k.toOwnedSlice(gpa) catch return, .name = dupe(name), .path = dupe(path), .icon = dupe(pic), .exec = dupe(exec), .dir = dir, .w = iconW(), .h = iconH() });
+    for (std.fs.path.basename(path)) |ch| if (ch == '=' or ch == '%' or ch == '#' or ch < 32) try k.print(gpa, "%{x:0>2}", .{ch}) else try k.append(gpa, ch);
+    return k.toOwnedSlice(gpa);
+}
+/// A renamed file stays where it was.
+pub fn follow(old: []const u8, new: []const u8) void {
+    const a = keyOf(old) catch return;
+    defer gpa.free(a);
+    const b = keyOf(new) catch return;
+    defer gpa.free(b);
+    for (things.items) |t| if (std.mem.eql(u8, t.key, a)) {
+        var v: [40]u8 = undefined;
+        conf.set("layout.conf", b, std.fmt.bufPrint(&v, "{d} {d}", .{ t.want[0], t.want[1] }) catch return) catch {};
+    };
+    conf.set("layout.conf", a, null) catch {};
+}
+fn icon(name: []const u8, path: []const u8, pic: []const u8, exec: []const u8, dir: bool) void {
+    add(.{ .kind = .icon, .key = keyOf(path) catch return, .name = dupe(name), .path = dupe(path), .icon = dupe(pic), .exec = dupe(exec), .dir = dir, .w = iconW(), .h = iconH() });
 }
 fn readDesktop() void {
     const home = std.posix.getenv("HOME") orelse "/";
@@ -636,13 +653,40 @@ fn picked() ?*Thing {
 fn thingMenu(t: *Thing, x: i32, y: i32) void {
     const a = pop.fresh();
     menu_thing = a.dupe(u8, t.key) catch return;
+    menu_xy = .{ x, y };
     if (t.kind == .icon) {
         pop.add(.{ .label = "Open", .go = menuOpen });
-        const real = t.path[0] == '/' and !std.mem.eql(u8, t.name, "Home");
-        if (real) {
-            pop.add(.{ .label = "Show in Den Penthouse", .go = menuShow });
+        if (std.mem.eql(u8, t.path, "trash:")) {
+            const n = files.trashed();
             pop.add(.{ .label = "", .line = true });
+            pop.add(if (n == 0) .{ .label = "The trash is empty" } else .{ .label = std.fmt.allocPrint(a, "Empty trash ({d})", .{n}) catch "Empty trash", .go = menuEmpty, .danger = true });
+            return pop.show(x, y, false);
+        }
+        const home = std.mem.eql(u8, t.path, std.posix.getenv("HOME") orelse "/");
+        if (t.exec.len > 0) {
+            if (std.fs.cwd().readFileAlloc(a, t.path, 256 << 10)) |text| {
+                offers = files.extras(a, text);
+                for (offers, 0..) |e, i| pop.add(.{ .label = e.name, .go = menuExtra, .arg = i });
+            } else |_| {}
+            if (menuApp(t) != null) pop.add(.{ .label = "Pin to panel", .go = menuPin });
+        } else if (t.dir) {
+            pop.add(.{ .label = "Open a terminal here", .sign = .terminal, .go = menuTerminal });
+        } else pop.add(.{ .label = "Open with", .go = menuWith, .more = true });
+        const own = files.hasPenthouse();
+        if (!home) {
+            pop.add(.{ .label = "Show in Den Penthouse", .sign = .paw, .go = menuShow });
+            pop.add(.{ .label = "", .line = true });
+            pop.add(.{ .label = "Cut", .go = menuCut });
+            pop.add(.{ .label = "Copy", .go = menuCopy });
+        }
+        if (t.dir and clip.files() != null) pop.add(.{ .label = "Paste into this folder", .go = menuPaste });
+        if (!home) {
+            pop.add(.{ .label = "Rename", .go = menuRename });
             pop.add(.{ .label = "Move to trash", .go = menuTrash, .danger = true });
+        }
+        if (own) {
+            pop.add(.{ .label = "", .line = true });
+            pop.add(.{ .label = "Properties", .go = menuProperties });
         }
     } else {
         pop.add(.{ .label = "Take this off the desktop", .go = menuHide });
@@ -655,18 +699,54 @@ fn thingMenu(t: *Thing, x: i32, y: i32) void {
 fn menuOpen(_: usize) void {
     if (picked()) |t| open(t);
 }
+var offers: []files.Extra = &.{};
+fn menuExtra(i: usize) void {
+    if (i < offers.len) run.spawn(offers[i].exec);
+}
+/// The installed program that an icon on the desktop starts.
+fn menuApp(t: *Thing) ?*apps.App {
+    apps.load();
+    const id = std.fs.path.stem(t.path);
+    for (apps.list.items) |*x| if (std.mem.eql(u8, x.id, id)) return x;
+    for (apps.list.items) |*x| if (std.mem.eql(u8, x.exec, t.exec)) return x;
+    return null;
+}
+fn menuPin(_: usize) void {
+    if (picked()) |t| if (menuApp(t)) |x| panel.pin(x.id);
+}
+fn menuTerminal(_: usize) void {
+    if (picked()) |t| files.terminalIn(t.path);
+}
+fn menuWith(_: usize) void {
+    if (picked()) |t| files.openWith(t.path, menu_xy);
+}
 fn menuShow(_: usize) void {
-    openDir(userDir("DESKTOP"));
+    const t = picked() orelse return;
+    if (files.hasPenthouse()) files.penthouse("select", t.path) else openDir(userDir("DESKTOP"));
+}
+fn menuProperties(_: usize) void {
+    if (picked()) |t| files.penthouse("properties", t.path);
+}
+fn menuCut(_: usize) void {
+    if (picked()) |t| files.copy(t.path, true);
+}
+fn menuCopy(_: usize) void {
+    if (picked()) |t| files.copy(t.path, false);
+}
+fn menuPaste(_: usize) void {
+    if (picked()) |t| files.paste(t.path);
+}
+fn pasteHere(_: usize) void {
+    files.paste(userDir("DESKTOP"));
+}
+fn menuRename(_: usize) void {
+    if (picked()) |t| files.rename(t.path, t.name, t.exec.len > 0, menu_xy);
+}
+fn menuEmpty(_: usize) void {
+    files.askEmpty();
 }
 fn menuTrash(_: usize) void {
-    const t = picked() orelse return;
-    var ar = std.heap.ArenaAllocator.init(gpa);
-    defer ar.deinit();
-    const a = ar.allocator();
-    run.ask(std.fmt.allocPrint(a, "gio trash {s} 2>&1", .{run.quote(a, t.path)}) catch return, "", 0, onTrash);
-}
-fn onTrash(t: []const u8, _: usize) void {
-    if (t.len > 0) notify.say("user-trash", "It was not moved to the trash", std.mem.trim(u8, t, "\n "), "");
+    if (picked()) |t| files.toTrash(t.path);
 }
 fn menuHide(_: usize) void {
     if (picked()) |t| toggleWidget(t.key[7..]);
@@ -694,6 +774,7 @@ fn deskMenu(x: i32, y: i32) void {
     pop.add(.{ .label = "Open Den Penthouse", .sign = .paw, .go = doing("files") });
     pop.add(.{ .label = "Open a terminal", .sign = .terminal, .go = doing("terminal") });
     pop.add(.{ .label = "New folder", .go = newFolder });
+    if (clip.files() != null) pop.add(.{ .label = "Paste", .go = pasteHere });
     pop.add(.{ .label = "", .line = true });
     pop.add(.{ .label = "Wallpaper and colours", .sign = .screen, .go = panel.openSettings, .arg = 2 });
     pop.add(.{ .label = "Widgets", .go = widgetMenu, .more = true });

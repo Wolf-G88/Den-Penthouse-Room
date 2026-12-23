@@ -18,6 +18,7 @@ pub const names = [_][2][]const u8{
     .{ "notes", "Notification list" }, .{ "note", "Notifications" },          .{ "clip", "Clipboard" },
     .{ "level", "Volume bar" },       .{ "power", "Leave window" },          .{ "password", "Password window" },
     .{ "hidden", "Hidden icons" },     .{ "save", "Save a screenshot" },
+    .{ "name", "New name window" },  .{ "ask", "Question before deleting" },
 };
 pub var cur: ?*Surf = null;
 var catcher: ?*Surf = null;

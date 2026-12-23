@@ -38,6 +38,11 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.12" date="2026-12-23">
+      <description>
+        <p>Right-click icons on the desktop to cut, copy, paste, rename, open with another program and more, and the trash to empty it.</p>
+      </description>
+    </release>
     <release version="0.1.11" date="2026-12-23">
       <description>
         <p>The Wolf Tech logo on the lock screen, or any picture you choose.</p>

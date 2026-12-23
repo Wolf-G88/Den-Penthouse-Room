@@ -1,3 +1,14 @@
+den-penthouse-room (0.1.12) unstable; urgency=low
+
+  * Right-click on desktop icons offers much more: open with another program,
+    a terminal in that folder, cut, copy, paste, a new name, properties. On
+    programs also what they offer themselves, such as a private window, and
+    pinning to the panel.
+  * Right-click on the trash empties it, after asking.
+  * Right-click on the desktop pastes copied files.
+
+ -- Wolf Tech <Wolf-G88@users.noreply.github.com>  Wed, 23 Dec 2026 05:50:00 +0000
+
 den-penthouse-room (0.1.11) unstable; urgency=low
 
   * The Wolf Tech logo stands on the lock screen, with the lock beside it.

@@ -90,13 +90,14 @@ fn onSelection(_: ?*anyopaque, _: ?*c.zwlr_data_control_device_v1, o: ?*c.zwlr_d
     if (source != null) return;
     turn +%= 1;
     forget();
-    if (!look.cfg.s.clipboard_history) return;
     const x = for (offers.items) |x| {
         if (x.o == o) break x;
     } else return;
     if (x.secret) return;
     last_secret = false;
     for (x.has, 0..) |has, i| {
+        // Files are remembered in any case, for pasting on the desktop.
+        if (!look.cfg.s.clipboard_history and (i < 1 or i > 3)) continue;
         if (!has or (i > png_form and x.has[png_form])) continue;
         fetch(x, i, if (i == 0) x.mime.? else forms[i]);
     }
@@ -156,6 +157,39 @@ pub fn give(d: []const u8, kind: enum { text, picture }) void {
     forget();
     keep(if (kind == .picture) png_form else 0, d);
     offerKept();
+}
+/// Files, in the forms file managers ask for, and as text for the rest.
+pub fn giveFiles(text: []const u8, uris: []const u8, gnome: []const u8, cut: bool) void {
+    run.cancel(restore, 0);
+    turn +%= 1;
+    forget();
+    keep(0, text);
+    keep(1, uris);
+    keep(2, gnome);
+    keep(3, if (cut) "1" else "0");
+    offerKept();
+}
+/// The copied files as a list of addresses, and whether they are to be moved.
+pub fn files() ?struct { list: []const u8, cut: bool } {
+    var l: []const u8 = "";
+    var cut = false;
+    for (kept.items) |k| switch (k.form) {
+        1 => l = k.data,
+        2 => {
+            cut = cut or std.mem.startsWith(u8, k.data, "cut");
+            if (l.len == 0) l = k.data;
+        },
+        3 => cut = cut or std.mem.startsWith(u8, k.data, "1"),
+        else => {},
+    };
+    return if (std.mem.indexOf(u8, l, "file://") == null) null else .{ .list = l, .cut = cut };
+}
+/// Nothing is copied any more: the files were moved.
+pub fn clear() void {
+    run.cancel(restore, 0);
+    turn +%= 1;
+    forget();
+    c.zwlr_data_control_device_v1_set_selection(dev orelse return, null);
 }
 fn offerKept() void {
     if (kept.items.len == 0) return;
