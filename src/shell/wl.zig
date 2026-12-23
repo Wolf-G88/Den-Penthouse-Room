@@ -73,6 +73,26 @@ pub const Do = struct {
     /// The window manager closed it; the surface is freed right after.
     closed: ?*const fn (*Surf) void = null,
     resized: ?*const fn (*Surf) void = null,
+    /// Its edges can be dragged to make it bigger or smaller.
+    stretch: ?*const Stretch = null,
+};
+pub const Sides = struct {
+    l: bool = false,
+    r: bool = false,
+    t: bool = false,
+    b: bool = false,
+    fn any(s: Sides) bool {
+        return s.l or s.r or s.t or s.b;
+    }
+};
+pub const Stretch = struct {
+    sides: *const fn (*Surf) Sides,
+    /// Smallest width and height, then largest.
+    limits: *const fn (*Surf) [4]i32,
+    /// The mouse button was let go: where it is now and how big.
+    done: *const fn (*Surf, gfx.Rect) void,
+    /// How far in from the edge it can be taken hold of.
+    grip: f32 = 7,
 };
 
 pub const Options = struct {
@@ -161,6 +181,8 @@ pub const Surf = struct {
     hits: std.ArrayList(Hit) = .empty,
     hot: ?Hit = null,
     sliding: ?Hit = null,
+    /// Goes with the next picture, so place and size change together.
+    next_margin: ?[4]i32 = null,
 
     pub fn hit(s: *Surf, r: gfx.Rect, id: u32, arg: usize) bool {
         s.hits.append(gpa, .{ .r = r, .id = id, .arg = arg }) catch {};
@@ -193,10 +215,16 @@ pub const Surf = struct {
     }
     fn moved(s: *Surf, x: f32, y: f32) void {
         if (s.sliding) |h| return s.slid(h, x);
+        if (pull) |*q| if (q.s == s) return q.motion(x, y);
+        if (s.o.do.stretch != null and held == null) shape(shapeOf(sidesAt(s, x, y)));
         if (s.o.do.act != null) s.setHot(s.at(x, y));
         if (s.o.do.motion) |f| f(s, x, y);
     }
     fn pressed(s: *Surf, b: u32, x: f32, y: f32) void {
+        if (b == c.BTN_LEFT and s.o.do.stretch != null) {
+            const e = sidesAt(s, x, y);
+            if (e.any()) return Pull.begin(s, e, x, y);
+        }
         if (s.o.do.act) |f| if (s.at(x, y)) |h| {
             if (h.slide) {
                 s.sliding = h;
@@ -211,6 +239,7 @@ pub const Surf = struct {
             s.sliding = null;
             return;
         }
+        if (pull) |*q| if (q.s == s) return q.end();
         if (s.o.do.release) |f| f(s, b, x, y);
     }
 
@@ -274,6 +303,9 @@ pub const Surf = struct {
         if (hover == s) hover = null;
         if (held == s) held = null;
         if (focus == s) focus = null;
+        if (pull) |q| if (q.s == s) {
+            pull = null;
+        };
     }
     fn destroy(s: *Surf) void {
         for (s.bufs) |x| if (x) |b| {
@@ -381,6 +413,11 @@ pub const Surf = struct {
         s.h = nh;
         const first = !s.ready;
         s.ready = true;
+        if (s.next_margin) |m| {
+            s.o.margin = m;
+            if (s.layer) |l| c.zwlr_layer_surface_v1_set_margin(l, m[0], m[1], m[2], m[3]);
+            s.next_margin = null;
+        }
         if (changed or first) if (s.o.do.resized) |f| f(s);
         // A hidden surface gets no frame signal; a new size must draw anyway.
         if (changed) s.waiting = false;
@@ -388,8 +425,106 @@ pub const Surf = struct {
             s.dirty = true;
             s.paint();
         } else c.wl_surface_commit(s.wl);
+        if (pull) |*q| if (q.s == s and q.flying) q.sync();
     }
 };
+
+// Dragging edges
+
+var pull: ?Pull = null;
+/// One edge or corner being dragged. The next size is only asked for once the
+/// last one is on screen: until then mouse positions count from the old place.
+const Pull = struct {
+    s: *Surf,
+    e: Sides,
+    from: [2]f32,
+    first: gfx.Rect,
+    cur: gfx.Rect,
+    want: gfx.Rect,
+    flying: bool = false,
+    ending: bool = false,
+
+    fn begin(s: *Surf, e: Sides, x: f32, y: f32) void {
+        const at_: gfx.Rect = if (s.o.anchor & c.ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM != 0)
+            // Its bottom stays put; the distance from there is all that counts.
+            .{ .x = 0, .y = -s.h, .w = s.w, .h = s.h }
+        else
+            .{ .x = s.o.margin[3], .y = s.o.margin[0], .w = s.w, .h = s.h };
+        pull = .{ .s = s, .e = e, .from = .{ x + f(at_.x), y + f(at_.y) }, .first = at_, .cur = at_, .want = at_ };
+    }
+    fn f(v: i32) f32 {
+        return @floatFromInt(v);
+    }
+    fn motion(q: *Pull, x: f32, y: f32) void {
+        const dx: i32 = @intFromFloat(@round(x + f(q.cur.x) - q.from[0]));
+        const dy: i32 = @intFromFloat(@round(y + f(q.cur.y) - q.from[1]));
+        const lim = q.s.o.do.stretch.?.limits(q.s);
+        var r = q.first;
+        if (q.e.l) r.w -= dx else if (q.e.r) r.w += dx;
+        if (q.e.t) r.h -= dy else if (q.e.b) r.h += dy;
+        if (q.e.l or q.e.r) r.w = std.math.clamp(r.w, lim[0], @max(lim[0], lim[2]));
+        if (q.e.t or q.e.b) r.h = std.math.clamp(r.h, lim[1], @max(lim[1], lim[3]));
+        if (q.e.l) r.x = @max(0, q.first.x + q.first.w - r.w);
+        if (q.e.t) r.y = q.first.y + q.first.h - r.h;
+        q.want = r;
+        q.go();
+    }
+    fn go(q: *Pull) void {
+        if (q.flying or std.meta.eql(q.want, q.cur)) return;
+        q.cur = q.want;
+        q.flying = true;
+        if (q.s.o.anchor & c.ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM == 0) q.s.next_margin = .{ q.cur.y, 0, 0, q.cur.x };
+        // A bar across the whole screen has no width of its own.
+        q.s.resize(if (q.s.o.w == 0) 0 else q.cur.w, q.cur.h);
+    }
+    fn sync(q: *Pull) void {
+        const cb = c.wl_display_sync(display);
+        _ = c.wl_callback_add_listener(cb, &pull_listener, q.s.wl);
+    }
+    fn end(q: *Pull) void {
+        q.ending = true;
+        if (!q.flying) q.finish();
+    }
+    fn finish(q: *Pull) void {
+        const s = q.s;
+        const r = q.cur;
+        pull = null;
+        s.o.do.stretch.?.done(s, r);
+    }
+};
+const pull_listener: c.wl_callback_listener = .{ .done = onPulled };
+fn onPulled(d: ?*anyopaque, cb: ?*c.wl_callback, _: u32) callconv(.c) void {
+    c.wl_callback_destroy(cb);
+    const q = if (pull) |*x| x else return;
+    if (@as(?*anyopaque, q.s.wl) != d) return;
+    q.flying = false;
+    if (!std.meta.eql(q.want, q.cur)) q.go() else if (q.ending) q.finish();
+}
+fn sidesAt(s: *Surf, x: f32, y: f32) Sides {
+    const st = s.o.do.stretch orelse return .{};
+    const can = st.sides(s);
+    const w: f32 = @floatFromInt(s.w);
+    const h: f32 = @floatFromInt(s.h);
+    const g = st.grip;
+    var e: Sides = .{ .l = can.l and x < g, .r = can.r and x >= w - g, .t = can.t and y < g, .b = can.b and y >= h - g };
+    // Near a corner, one edge takes the other along.
+    const k = 2.5 * g;
+    if (e.t or e.b) {
+        e.l = e.l or (can.l and x < k);
+        e.r = !e.l and (e.r or (can.r and x >= w - k));
+    } else if (e.l or e.r) {
+        e.t = can.t and y < k;
+        e.b = !e.t and can.b and y >= h - k;
+    }
+    return e;
+}
+fn shapeOf(e: Sides) u32 {
+    if ((e.l and e.t) or (e.r and e.b)) return c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NWSE_RESIZE;
+    if ((e.r and e.t) or (e.l and e.b)) return c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NESW_RESIZE;
+    if (e.l or e.r) return c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_EW_RESIZE;
+    if (e.t or e.b) return c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NS_RESIZE;
+    return c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+}
 var any_dead = false;
 /// Frees closed surfaces. Called once per round of events.
 pub fn sweep() void {
@@ -530,17 +665,22 @@ fn pUU(_: ?*anyopaque, _: ?*c.wl_pointer, _: u32, _: u32) callconv(.c) void {}
 fn pUI(_: ?*anyopaque, _: ?*c.wl_pointer, _: u32, _: i32) callconv(.c) void {}
 fn onEnter(_: ?*anyopaque, _: ?*c.wl_pointer, serial: u32, sf: ?*c.wl_surface, x: c.wl_fixed_t, y: c.wl_fixed_t) callconv(.c) void {
     enter_serial = serial;
+    shaped = 0;
     shape(c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
     hover = find(sf);
     onMotion(null, null, 0, x, y);
 }
+var shaped: u32 = 0;
 pub fn shape(v: u32) void {
+    if (shaped == v) return;
+    shaped = v;
     if (shape_dev) |d| c.wp_cursor_shape_device_v1_set_shape(d, enter_serial, v);
 }
 fn onLeave(_: ?*anyopaque, _: ?*c.wl_pointer, _: u32, sf: ?*c.wl_surface) callconv(.c) void {
     const s = find(sf) orelse return;
     if (hover == s) hover = null;
     if (held == s) held = null;
+    if (pull) |*q| if (q.s == s) q.end();
     s.setHot(null);
     if (s.o.do.leave) |f| f(s);
 }

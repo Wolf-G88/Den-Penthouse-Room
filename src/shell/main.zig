@@ -126,6 +126,7 @@ fn reload(_: usize) void {
         const moved = a.panel_size != b.panel_size or a.panel_side != b.panel_side;
         if (moved) panel.rebuild();
         if (moved or all or wall or a.desktop_icons != b.desktop_icons or !eql(u8, a.desktop_widgets, b.desktop_widgets)) desk.rebuild(all or wall);
+        if (a.desktop_icon_size != b.desktop_icon_size) desk.sizeIcons();
         panel.redraw();
         desk.tick(true);
         if (pop.cur) |s| s.redraw();
@@ -195,6 +196,7 @@ fn onDo(line: []const u8) void {
     if (eql(u8, verb, "microphone")) quick.micMute();
     if (eql(u8, verb, "brightness")) quick.brightAct(rest);
     if (eql(u8, verb, "media")) run.spawn(if (eql(u8, rest, "next")) "playerctl next" else if (eql(u8, rest, "previous")) "playerctl previous" else "playerctl play-pause");
+    if (eql(u8, verb, "icon-size")) desk.stepIcons(eql(u8, rest, "up"));
     if (eql(u8, verb, "power")) @import("power.zig").open();
     if (eql(u8, verb, "window-menu")) panel.windowMenu(std.fmt.parseInt(u32, rest, 10) catch return, room.at_x, room.at_y);
 }

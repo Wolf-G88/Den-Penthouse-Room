@@ -259,7 +259,52 @@ fn onLanded(d: ?*anyopaque, cb: ?*c.wl_callback, _: u32) callconv(.c) void {
 }
 var things: std.ArrayList(*Thing) = .empty;
 var selected: ?*Thing = null;
-const thing_do: wl.Do = .{ .draw = drawThing, .press = pressThing, .motion = moveThing, .release = letThing, .leave = leaveThing, .closed = goneThing };
+const thing_do: wl.Do = .{ .draw = drawThing, .press = pressThing, .motion = moveThing, .release = letThing, .leave = leaveThing, .closed = goneThing, .stretch = &.{ .sides = sidesOf, .limits = limitsOf, .done = stretched } };
+fn sidesOf(s: *Surf) wl.Sides {
+    return if (s.ctx(Thing).kind == .icon) .{} else .{ .l = true, .r = true, .t = true, .b = true };
+}
+fn limitsOf(s: *Surf) [4]i32 {
+    const t = s.ctx(Thing);
+    const a = panel.area(s.o.out.?);
+    return .{ 120, @divTrunc(heightOf(t.kind) * 2, 5), a.w, a.h };
+}
+fn stretched(s: *Surf, r: gfx.Rect) void {
+    const t = s.ctx(Thing);
+    t.w = r.w;
+    t.h = r.h;
+    t.x = r.x;
+    t.y = r.y;
+    t.want = .{ r.x, r.y };
+    t.sent = t.want;
+    keepSpot(t);
+    keepSize(t.key[7..], r.w, r.h);
+}
+fn keepSpot(t: *Thing) void {
+    var b: [40]u8 = undefined;
+    // From the first widget moved on, the others stay where they are too,
+    // rather than close the gap.
+    if (t.kind != .icon) for (things.items) |q| {
+        if (q == t or q.kind == .icon) continue;
+        const saved = conf.read(gpa, "layout.conf") orelse gpa.dupe(u8, "") catch return;
+        defer gpa.free(saved);
+        if (find(saved, q.key) == null) conf.set("layout.conf", q.key, std.fmt.bufPrint(&b, "{d} {d}", .{ q.want[0], q.want[1] }) catch continue) catch {};
+    };
+    conf.set("layout.conf", t.key, std.fmt.bufPrint(&b, "{d} {d}", .{ t.want[0], t.want[1] }) catch return) catch {};
+}
+/// Remembers how big the user made something.
+pub fn keepSize(name: []const u8, w: i32, h: i32) void {
+    var k: [40]u8 = undefined;
+    var b: [40]u8 = undefined;
+    conf.set("layout.conf", std.fmt.bufPrint(&k, "size.{s}", .{name}) catch return, std.fmt.bufPrint(&b, "{d} {d}", .{ w, h }) catch return) catch {};
+}
+pub fn keptSize(name: []const u8) ?[2]i32 {
+    if (conf.safe_mode) return null;
+    const saved = conf.read(gpa, "layout.conf") orelse return null;
+    defer gpa.free(saved);
+    var k: [40]u8 = undefined;
+    const z = find(saved, std.fmt.bufPrint(&k, "size.{s}", .{name}) catch return null) orelse return null;
+    return if (z[0] > 0 and z[1] > 0) z else null;
+}
 fn goneThing(s: *Surf) void {
     s.ctx(Thing).surf = null;
 }
@@ -279,7 +324,7 @@ fn heightOf(k: Kind) i32 {
         .memory => if (sys.swap_all > 0) 118 else 80,
         .disk => 84,
         .network => 142,
-        .icon => 96,
+        .icon => iconH(),
     };
 }
 fn has(list: []const u8, name: []const u8) bool {
@@ -314,13 +359,40 @@ fn add(t: Thing) void {
 fn dupe(s: []const u8) []const u8 {
     return if (s.len == 0) "" else gpa.dupe(u8, s) catch "";
 }
-const IW = 100;
+fn iconW() i32 {
+    return @max(76, look.cfg.s.desktop_icon_size + 54);
+}
+fn iconH() i32 {
+    return look.cfg.s.desktop_icon_size + 50;
+}
+/// The icons have a new size: each stays where it is, and those the user
+/// never moved line up again.
+pub fn sizeIcons() void {
+    for (things.items) |t| if (t.kind == .icon) {
+        t.w = iconW();
+        t.h = iconH();
+        if (t.surf) |s| s.resize(t.w, t.h);
+    };
+    place();
+}
+pub fn stepIcons(up: bool) void {
+    const z = &look.cfg.s.desktop_icon_size;
+    const by = @max(4, @divTrunc(z.*, 32) * 4);
+    z.* = std.math.clamp(if (up) z.* + by else z.* - by, 16, 192);
+    sizeIcons();
+    // Written once the wheel rests.
+    run.after(400, saveIcons, 0);
+}
+fn saveIcons(_: usize) void {
+    var b: [8]u8 = undefined;
+    main.save("desktop.icon_size", std.fmt.bufPrint(&b, "{d}", .{look.cfg.s.desktop_icon_size}) catch return);
+}
 fn icon(name: []const u8, path: []const u8, pic: []const u8, exec: []const u8, dir: bool) void {
     var k: std.ArrayList(u8) = .empty;
     k.appendSlice(gpa, "icon.") catch return;
     // A name may hold anything; the file's lines may not.
     for (std.fs.path.basename(path)) |ch| if (ch == '=' or ch == '%' or ch == '#' or ch < 32) k.print(gpa, "%{x:0>2}", .{ch}) catch {} else k.append(gpa, ch) catch {};
-    add(.{ .kind = .icon, .key = k.toOwnedSlice(gpa) catch return, .name = dupe(name), .path = dupe(path), .icon = dupe(pic), .exec = dupe(exec), .dir = dir, .w = IW, .h = 96 });
+    add(.{ .kind = .icon, .key = k.toOwnedSlice(gpa) catch return, .name = dupe(name), .path = dupe(path), .icon = dupe(pic), .exec = dupe(exec), .dir = dir, .w = iconW(), .h = iconH() });
 }
 fn readDesktop() void {
     const home = std.posix.getenv("HOME") orelse "/";
@@ -380,33 +452,52 @@ pub fn place() void {
     const a = panel.area(o);
     const saved = conf.read(gpa, "layout.conf") orelse gpa.dupe(u8, "") catch return;
     defer gpa.free(saved);
-    var wx = a.x + a.w - WW - 10;
+    for (things.items) |t| if (t.kind != .icon) {
+        const kept = keptSize(t.key[7..]) orelse [2]i32{ WW, heightOf(t.kind) };
+        t.w = std.math.clamp(kept[0], 60, a.w);
+        t.h = std.math.clamp(kept[1], 30, a.h);
+        if (t.surf) |s| s.resize(t.w, t.h);
+    };
+    var wx = a.x + a.w - 10;
+    var column: i32 = 0;
     var wy = a.y + 8;
     for (things.items) |t| {
         const spot = if (conf.safe_mode) null else find(saved, t.key);
         if (spot) |s| {
             t.want = s;
         } else if (t.kind != .icon) {
-            if (wy + t.h > a.y + a.h and wy > a.y + 8) {
-                wy = a.y + 8;
-                wx -= WW + 12;
+            var tries: u32 = 0;
+            while (tries < 40) : (tries += 1) {
+                if (wy + t.h > a.y + a.h and wy > a.y + 8) {
+                    wy = a.y + 8;
+                    wx -= @max(column, t.w) + 12;
+                    column = 0;
+                }
+                column = @max(column, t.w);
+                t.want = .{ wx - t.w, wy };
+                // Below whatever the user has put here.
+                const under = for (things.items) |q| {
+                    if (q == t or q.kind == .icon) continue;
+                    const u = find(saved, q.key) orelse continue;
+                    if (t.want[0] < u[0] + q.w and u[0] < t.want[0] + t.w and wy < u[1] + q.h and u[1] < wy + t.h) break u[1] + q.h;
+                } else null;
+                wy = (under orelse break) + 12;
             }
-            t.want = .{ wx, wy };
             wy += t.h + 12;
         } else continue;
         // A smaller screen must not hide anything, but the saved spot stays.
         t.want = .{ std.math.clamp(t.want[0], 0, @max(0, z[0] - t.w)), std.math.clamp(t.want[1], a.y - 6, @max(a.y, a.y + a.h + 6 - t.h)) };
     }
-    const rows = @max(1, @divTrunc(a.h, 100));
+    const rows = @max(1, @divTrunc(a.h, iconH() + 4));
     var cell: i32 = 0;
     for (things.items) |t| {
         if (t.kind != .icon or (!conf.safe_mode and find(saved, t.key) != null)) continue;
         while (cell < 1000) : (cell += 1) {
-            const x = a.x + 6 + @divTrunc(cell, rows) * 104;
-            const y = a.y + 4 + @mod(cell, rows) * 100;
+            const x = a.x + 6 + @divTrunc(cell, rows) * (iconW() + 4);
+            const y = a.y + 4 + @mod(cell, rows) * (iconH() + 4);
             const taken = for (things.items) |q| {
                 if (q == t or (q.kind == .icon and find(saved, q.key) == null)) continue;
-                if (@abs(q.want[0] - x) < 60 and @abs(q.want[1] - y) < 60 and q.kind == .icon) break true;
+                if (@abs(q.want[0] - x) < @divTrunc(iconW() * 3, 5) and @abs(q.want[1] - y) < @divTrunc(iconH() * 3, 5) and q.kind == .icon) break true;
             } else false;
             if (taken) continue;
             t.want = .{ @min(x, z[0] - t.w), y };
@@ -463,8 +554,7 @@ fn letThing(s: *Surf, b: u32, _: f32, _: f32) void {
         const g: i32 = if (t.kind == .icon) 4 else 2;
         t.want = .{ @divTrunc(t.want[0] + @divTrunc(g, 2), g) * g, @divTrunc(t.want[1] + @divTrunc(g, 2), g) * g };
         t.go();
-        var b2: [40]u8 = undefined;
-        conf.set("layout.conf", t.key, std.fmt.bufPrint(&b2, "{d} {d}", .{ t.want[0], t.want[1] }) catch return) catch {};
+        keepSpot(t);
         return;
     }
     if (t.kind != .icon) return;
@@ -506,7 +596,7 @@ fn thingMenu(t: *Thing, x: i32, y: i32) void {
         }
     } else {
         pop.add(.{ .label = "Take this off the desktop", .go = menuHide });
-        pop.add(.{ .label = "Back to its usual spot", .go = menuReset });
+        pop.add(.{ .label = "Back to its usual spot and size", .go = menuReset });
         pop.add(.{ .label = "", .line = true });
         pop.add(.{ .label = "Desktop settings", .sign = .gear, .go = panel.openSettings, .arg = 3 });
     }
@@ -534,6 +624,8 @@ fn menuHide(_: usize) void {
 fn menuReset(_: usize) void {
     const t = picked() orelse return;
     conf.set("layout.conf", t.key, null) catch {};
+    var b: [40]u8 = undefined;
+    conf.set("layout.conf", std.fmt.bufPrint(&b, "size.{s}", .{t.key[7..]}) catch return, null) catch {};
     place();
 }
 pub fn toggleWidget(name: []const u8) void {
@@ -556,6 +648,7 @@ fn deskMenu(x: i32, y: i32) void {
     pop.add(.{ .label = "Wallpaper and colours", .sign = .screen, .go = panel.openSettings, .arg = 2 });
     pop.add(.{ .label = "Widgets", .go = widgetMenu, .more = true });
     pop.add(.{ .label = "Desktop icons", .ticked = look.cfg.s.desktop_icons, .go = flipIcons });
+    pop.add(.{ .label = "Icon size", .go = sizeMenu, .more = true });
     pop.add(.{ .label = "Line everything up again", .go = tidy });
     pop.add(.{ .label = "Settings", .sign = .gear, .go = panel.openSettings });
     pop.add(.{ .label = "", .line = true });
@@ -578,6 +671,17 @@ fn leave(_: usize) void {
 fn flipIcons(_: usize) void {
     main.save("desktop.icons", if (look.cfg.s.desktop_icons) "no" else "yes");
 }
+const icon_sizes = [_]i32{ 28, 40, 64, 96 };
+fn sizeMenu(_: usize) void {
+    _ = pop.fresh();
+    for (icon_sizes, [_][]const u8{ "Small", "Medium", "Large", "Extra large" }, 0..) |z, l, i| pop.add(.{ .label = l, .ticked = look.cfg.s.desktop_icon_size == z, .go = pickSize, .arg = i });
+    pop.show(menu_xy[0], menu_xy[1], false);
+}
+fn pickSize(i: usize) void {
+    look.cfg.s.desktop_icon_size = icon_sizes[i];
+    sizeIcons();
+    saveIcons(0);
+}
 fn widgetMenu(_: usize) void {
     _ = pop.fresh();
     for (all_widgets, [_][]const u8{ "Clock", "System", "Processor cores", "Memory", "Disk", "Network" }, 0..) |w, l, i| pop.add(.{ .label = l, .ticked = hasWidget(w), .go = flipWidget, .arg = i });
@@ -587,7 +691,14 @@ fn flipWidget(i: usize) void {
     toggleWidget(all_widgets[i]);
 }
 fn tidy(_: usize) void {
-    conf.write("layout.conf", "") catch {};
+    // Only the places start over; sizes were chosen for a reason.
+    const old = conf.read(gpa, "layout.conf") orelse return;
+    defer gpa.free(old);
+    var o: std.ArrayList(u8) = .empty;
+    defer o.deinit(gpa);
+    var it = std.mem.splitScalar(u8, old, '\n');
+    while (it.next()) |l| if (std.mem.startsWith(u8, l, "size.")) o.print(gpa, "{s}\n", .{l}) catch return;
+    conf.write("layout.conf", o.items) catch {};
     place();
 }
 fn newFolder(_: usize) void {
@@ -624,20 +735,28 @@ pub fn wantsNumbers() bool {
 pub fn redraw() void {
     for (things.items) |t| if (t.surf) |s| s.redraw();
 }
-fn drawThing(s: *Surf, p: *Paint) void {
+fn drawThing(s: *Surf, p0: *Paint) void {
     const t = s.ctx(Thing);
-    if (t.kind == .icon) return drawIcon(t, p);
+    if (t.kind == .icon) return drawIcon(t, p0);
     const th = &look.th;
-    look.card(p, .{ .w = s.w, .h = s.h }, false);
+    look.card(p0, .{ .w = s.w, .h = s.h }, false);
+    // Writing grows and shrinks with the widget, as far as both sides allow.
+    // Room left over goes to the bars.
+    const usual = heightOf(t.kind);
+    const k0 = @min(@as(f32, @floatFromInt(s.w)) / WW, @as(f32, @floatFromInt(s.h)) / @as(f32, @floatFromInt(usual)));
+    var scaled = p0.*;
+    scaled.s *= k0;
+    const p = &scaled;
+    const extra = @max(0, @as(i32, @intFromFloat(@as(f32, @floatFromInt(s.h)) / k0)) - usual);
     var b: [120]u8 = undefined;
     var b2: [40]u8 = undefined;
     var b3: [40]u8 = undefined;
     const f = look.font();
-    const w = s.w;
+    const w: i32 = @intFromFloat(@as(f32, @floatFromInt(s.w)) / k0);
     switch (t.kind) {
         .clock => {
-            _ = p.text(.{ .y = 14, .w = w, .h = 52 }, main.timeText(&b, false), 42, th.text, .{ .center = true, .bold = true });
-            _ = p.text(.{ .y = 72, .w = w, .h = 24 }, main.longDate(&b), f + 1, th.accent, .{ .center = true });
+            _ = p.text(.{ .y = 14 + @divTrunc(extra, 2), .w = w, .h = 52 }, main.timeText(&b, false), 42, th.text, .{ .center = true, .bold = true });
+            _ = p.text(.{ .y = 72 + @divTrunc(extra, 2), .w = w, .h = 24 }, main.longDate(&b), f + 1, th.accent, .{ .center = true });
         },
         .system => {
             title(p, "System", "", w);
@@ -649,7 +768,7 @@ fn drawThing(s: *Surf, p: *Paint) void {
                 .{ "Up", if (up >= 1440) std.fmt.bufPrint(&b, "{d} d {d} h", .{ up / 1440, up % 1440 / 60 }) catch "" else std.fmt.bufPrint(&b, "{d} h {d} min", .{ up / 60, up % 60 }) catch "" },
             };
             for (rows, 0..) |r, i| {
-                const y = 42 + @as(i32, @intCast(i)) * 25;
+                const y = 42 + @as(i32, @intCast(i)) * (25 + @divTrunc(extra, 4));
                 _ = p.text(.{ .x = 18, .y = y, .w = 70, .h = 24 }, r[0], f - 1, th.dim, .{});
                 _ = p.text(.{ .x = 88, .y = y, .w = w - 104, .h = 24 }, r[1], f - 1, th.text, .{});
             }
@@ -660,36 +779,37 @@ fn drawThing(s: *Surf, p: *Paint) void {
             const lines: i32 = if (n > 16) 2 else 1;
             const per = @divTrunc(n + lines - 1, lines);
             const step = @as(f32, @floatFromInt(w - 36)) / @as(f32, @floatFromInt(per));
-            const ch: i32 = if (lines == 2) 50 else 66;
+            const ch: i32 = (if (lines == 2) @as(i32, 50) else 66) + @divTrunc(extra, lines);
             for (0..sys.cores) |i| {
                 const k: i32 = @intCast(i);
                 const x: i32 = 18 + @as(i32, @intFromFloat(@as(f32, @floatFromInt(@mod(k, per))) * step));
                 const x2: i32 = 18 + @as(i32, @intFromFloat(@as(f32, @floatFromInt(@mod(k, per) + 1)) * step));
                 const y = 42 + @divTrunc(k, per) * (ch + 12);
-                look.column(p, .{ .x = x, .y = y, .w = @max(2, @min(54, x2 - x - @as(i32, if (n > 8) 4 else 8))), .h = ch }, sys.core[i], look.level(sys.core[i]));
-                if (per <= 16 and lines == 1) _ = p.text(.{ .x = x, .y = y + ch + 1, .w = @min(54, x2 - x - @as(i32, if (n > 8) 4 else 8)), .h = 18 }, std.fmt.bufPrint(&b, "{d}", .{i + 1}) catch "", 10, th.dim, .{ .center = true });
+                look.column(p, .{ .x = x, .y = y, .w = @max(2, x2 - x - @as(i32, if (n > 8) 4 else 8)), .h = ch }, sys.core[i], look.level(sys.core[i]));
+                if (per <= 16 and lines == 1) _ = p.text(.{ .x = x, .y = y + ch + 1, .w = x2 - x - @as(i32, if (n > 8) 4 else 8), .h = 18 }, std.fmt.bufPrint(&b, "{d}", .{i + 1}) catch "", 10, th.dim, .{ .center = true });
             }
         },
         .memory => {
             title(p, "Memory", std.fmt.bufPrint(&b, "{s} of {s}", .{ sys.size(&b2, @floatFromInt(sys.mem_used)), sys.size(&b3, @floatFromInt(sys.mem_all)) }) catch "", w);
             const v = ratio(sys.mem_used, sys.mem_all);
-            look.bar(p, .{ .x = 18, .y = 46, .w = w - 36, .h = 14 }, v, look.level(v));
+            const more = if (sys.swap_all > 0) @divTrunc(extra, 2) else extra;
+            look.bar(p, .{ .x = 18, .y = 46, .w = w - 36, .h = 14 + more }, v, look.level(v));
             if (sys.swap_all > 0) {
                 const sv = ratio(sys.swap_used, sys.swap_all);
-                _ = p.text(.{ .x = 18, .y = 66, .w = 100, .h = 22 }, "Swap", f - 2, th.dim, .{});
-                _ = p.text(.{ .x = 100, .y = 66, .w = w - 118, .h = 22 }, std.fmt.bufPrint(&b, "{s} of {s}", .{ sys.size(&b2, @floatFromInt(sys.swap_used)), sys.size(&b3, @floatFromInt(sys.swap_all)) }) catch "", f - 2, th.dim, .{ .right = true });
-                look.bar(p, .{ .x = 18, .y = 90, .w = w - 36, .h = 10 }, sv, look.level(sv));
+                _ = p.text(.{ .x = 18, .y = 66 + more, .w = 100, .h = 22 }, "Swap", f - 2, th.dim, .{});
+                _ = p.text(.{ .x = 100, .y = 66 + more, .w = w - 118, .h = 22 }, std.fmt.bufPrint(&b, "{s} of {s}", .{ sys.size(&b2, @floatFromInt(sys.swap_used)), sys.size(&b3, @floatFromInt(sys.swap_all)) }) catch "", f - 2, th.dim, .{ .right = true });
+                look.bar(p, .{ .x = 18, .y = 90 + more, .w = w - 36, .h = 10 + more }, sv, look.level(sv));
             }
         },
         .disk => {
             title(p, "Disk", std.fmt.bufPrint(&b, "{s} free", .{sys.size(&b2, @floatFromInt(sys.disk_free))}) catch "", w);
             const v = ratio(sys.disk_used, sys.disk_all);
-            look.bar(p, .{ .x = 18, .y = 48, .w = w - 36, .h = 14 }, v, look.level(v));
+            look.bar(p, .{ .x = 18, .y = 48, .w = w - 36, .h = 14 + extra }, v, look.level(v));
         },
         .network => {
             title(p, "Network", "", w);
             _ = p.text(.{ .x = 100, .y = 10, .w = w - 118, .h = 26 }, std.fmt.bufPrint(&b, "↓ {s}/s   ↑ {s}/s", .{ sys.size(&b2, sys.down), sys.size(&b3, sys.up) }) catch "", f - 1, th.dim, .{ .right = true });
-            const g: gfx.Rect = .{ .x = 18, .y = 44, .w = w - 36, .h = 84 };
+            const g: gfx.Rect = .{ .x = 18, .y = 44, .w = w - 36, .h = 84 + extra };
             p.fill(.{ .x = g.x, .y = g.y + g.h, .w = g.w, .h = 1 }, th.line);
             var top: f32 = 10 * 1024;
             for (sys.hist) |h| top = @max(top, @max(h[0], h[1]));
@@ -721,18 +841,19 @@ fn drawIcon(t: *Thing, p: *Paint) void {
         p.shade(.{ .w = t.w, .h = t.h }, look.th.accent_deep, 120);
         p.shade(.{ .y = t.h - 2, .w = t.w, .h = 2 }, look.th.accent, 256);
     }
-    const x = @divTrunc(t.w - 46, 2);
-    if (t.icon.len > 0) apps.drawIcon(p, t.icon, t.name, x, 6, 46) else if (std.mem.eql(u8, t.path, "trash:")) p.icon(.trash, x, 6, 46, look.th.accent) else if (std.mem.eql(u8, t.name, "Home")) p.icon(.home, x, 6, 46, look.th.accent) else if (t.dir) p.icon(.folder, x, 6, 46, gfx.folder_col) else {
+    const z = look.cfg.s.desktop_icon_size;
+    const x = @divTrunc(t.w - z, 2);
+    if (t.icon.len > 0) apps.drawIcon(p, t.icon, t.name, x, 6, z) else if (std.mem.eql(u8, t.path, "trash:")) p.icon(.trash, x, 6, z, look.th.accent) else if (std.mem.eql(u8, t.name, "Home")) p.icon(.home, x, 6, z, look.th.accent) else if (t.dir) p.icon(.folder, x, 6, z, gfx.folder_col) else {
         const e = std.fs.path.extension(t.name);
         const sym: gfx.Icon = for ([_]struct { []const u8, gfx.Icon }{ .{ ".png .jpg .jpeg .gif .webp .svg .bmp", .picture }, .{ ".mp3 .flac .ogg .wav .m4a .opus", .music }, .{ ".mp4 .mkv .webm .mov .avi", .video }, .{ ".zip .gz .xz .7z .rar .tar .deb", .archive }, .{ ".sh .py .zig .c .js .html .rs", .code } }) |k| {
             if (e.len > 1) if (std.ascii.indexOfIgnoreCase(k[0], e)) |i| if (i + e.len == k[0].len or k[0][i + e.len] == ' ') break k[1];
         } else .document;
-        gfx.fileIcon(&p.cv, sym, p.n(x), p.n(6), p.n(46), look.th.accent, look.th.raised);
+        gfx.fileIcon(&p.cv, sym, p.n(x), p.n(6), p.n(z), look.th.accent, look.th.raised);
     }
     var lines: [2][]const u8 = undefined;
     const n = pop.wrap(p, t.name, look.font() - 1, t.w - 6, &lines);
     for (lines[0..n], 0..) |l, i| {
-        const r: gfx.Rect = .{ .x = 3, .y = 55 + @as(i32, @intCast(i)) * 18, .w = t.w - 6, .h = 18 };
+        const r: gfx.Rect = .{ .x = 3, .y = z + 9 + @as(i32, @intCast(i)) * 18, .w = t.w - 6, .h = 18 };
         // A dark edge, so names read on any wallpaper.
         for ([_][2]i32{ .{ 1, 1 }, .{ -1, 1 }, .{ 1, -1 }, .{ -1, -1 } }) |d| _ = p.text(.{ .x = r.x + d[0], .y = r.y + d[1], .w = r.w, .h = r.h }, l, look.font() - 1, 0x000000, .{ .center = true });
         _ = p.text(r, l, look.font() - 1, 0xffffff, .{ .center = true });

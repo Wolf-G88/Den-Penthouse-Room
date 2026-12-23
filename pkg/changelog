@@ -1,3 +1,13 @@
+den-penthouse-room (0.1.2) unstable; urgency=low
+
+  * Drag the edge of a widget, the panel or the start menu to resize it.
+  * Desktop icons: smaller to start with, resized with Ctrl and the wheel, the
+    right-click menu or the settings.
+  * Windows snapped to a side can be resized too.
+  * Moving one widget no longer makes the others close the gap.
+
+ -- Tony G <Wolf-G88@users.noreply.github.com>  Wed, 23 Dec 2026 03:00:00 +0000
+
 den-penthouse-room (0.1.1) unstable; urgency=low
 
   * Full HD laptops are no longer drawn at 150%.

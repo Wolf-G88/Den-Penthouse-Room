@@ -34,6 +34,9 @@ and opens with Meta+E.
 | Meta+L, Ctrl+Alt+Delete | Lock, power |
 | Ctrl+Alt+Backspace | Restart the shell. No window closes. |
 
+Drag an edge of a widget, the panel, the start menu or a window to resize it.
+Ctrl and the mouse wheel resize the desktop icons.
+
 Title bars have two buttons, minimize and close. Double-click one to maximize.
 
 Everything can be changed in Settings, or by hand in `~/.config/den-room`:

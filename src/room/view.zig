@@ -278,7 +278,7 @@ pub const View = struct {
         const w = v.box.width;
         const h = v.box.height;
         c.wlr_scene_node_set_enabled(&v.bar.node, on);
-        c.wlr_scene_node_set_enabled(&v.edge.node, on and v.place == .free);
+        c.wlr_scene_node_set_enabled(&v.edge.node, on and v.place != .max);
         for (v.lines) |r| c.wlr_scene_node_set_enabled(&r.node, on);
         if (!on) return;
         c.wlr_scene_node_set_position(&v.bar.node, 0, -t);

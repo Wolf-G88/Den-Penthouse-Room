@@ -27,7 +27,25 @@ var bars: std.ArrayList(*Surf) = .empty;
 /// The screen the last shortcut was used on.
 pub var here: []const u8 = "";
 
-const do: wl.Do = .{ .draw = draw, .act = act, .wheel = wheel, .closed = gone, .motion = moved, .leave = left };
+const do: wl.Do = .{ .draw = draw, .act = act, .wheel = wheel, .closed = gone, .stretch = &.{ .sides = sides, .limits = limits, .done = pulled, .grip = 4 } };
+fn sides(_: *Surf) wl.Sides {
+    return if (top()) .{ .b = true } else .{ .t = true };
+}
+fn limits(_: *Surf) [4]i32 {
+    return .{ 0, 32, 0, 96 };
+}
+/// Its edge was dragged: every screen's panel gets the new height.
+fn pulled(_: *Surf, r: gfx.Rect) void {
+    look.cfg.s.panel_size = r.h;
+    for (bars.items) |b| {
+        c.zwlr_layer_surface_v1_set_exclusive_zone(b.layer, r.h);
+        c.wl_surface_commit(b.wl);
+        b.resize(0, r.h);
+    }
+    desk.place();
+    var b: [8]u8 = undefined;
+    main.save("panel.size", std.fmt.bufPrint(&b, "{d}", .{r.h}) catch return);
+}
 fn gone(s: *Surf) void {
     for (bars.items, 0..) |b, i| if (b == s) {
         _ = bars.swapRemove(i);
@@ -105,20 +123,24 @@ pub fn draw(s: *Surf, p: *Paint) void {
 fn piece(s: *Surf, p: *Paint, name: []const u8, x: i32, h: i32, right: bool, limit: i32) i32 {
     const th = &look.th;
     const eql = std.mem.eql;
-    const isz = @min(h - 16, 28);
-    const cell = h - 8;
+    // Everything on the panel grows and shrinks with it; made for 52.
+    const isz = part(h, 28);
+    const cell = part(h, 36);
+    const small = part(h, 22);
+    const slot = small + 12;
+    const fs = std.math.clamp(@divTrunc(look.font() * h, 52), look.font() - 2, look.font() * 2);
     const Simple = struct { []const u8, Id, look.Sign };
     if (eql(u8, name, "menu")) {
         const w = h + 6;
         const r = place(x, w, h, right);
         const hot = s.hit(r, 1, 0) or menu.isOpen();
         if (hot) look.lit(p, r.inset(4), false);
-        const z = @min(h - 14, 36);
+        const z = cell;
         look.sign(p, .paw, r.x + @divTrunc(w - z, 2), @divTrunc(h - z, 2), z, if (hot) th.alert_shine else th.accent);
         return w + sep(p, x + w, h, right);
     }
     if (eql(u8, name, "desktops")) {
-        const bw = @min(cell, 36);
+        const bw = cell;
         const n: i32 = @intCast(room.st.desks);
         const w = n * (bw + 6) + 4;
         const x0 = if (right) x - w else x;
@@ -135,7 +157,7 @@ fn piece(s: *Surf, p: *Paint, name: []const u8, x: i32, h: i32, right: bool, lim
             p.round(r, 5, if (urgent) th.alert_shine else if (on or hot) th.accent else gfx.mix(th.panel, th.line, 190));
             if (!on) p.round(r.inset(1), 4, if (urgent) th.alert else if (hot) th.raised else th.panel);
             var b: [4]u8 = undefined;
-            _ = p.text(r, std.fmt.bufPrint(&b, "{d}", .{i + 1}) catch "", look.font() + 2, if (on) th.panel else th.panel_text, .{ .center = true, .bold = true });
+            _ = p.text(r, std.fmt.bufPrint(&b, "{d}", .{i + 1}) catch "", fs + 2, if (on) th.panel else th.panel_text, .{ .center = true, .bold = true });
             if (used and !on) p.fill(.{ .x = r.x + @divTrunc(bw, 2) - 5, .y = r.y + bw - 5, .w = 10, .h = 2 }, th.accent);
         }
         return w + sep(p, x0 + w, h, right);
@@ -173,9 +195,9 @@ fn piece(s: *Surf, p: *Paint, name: []const u8, x: i32, h: i32, right: bool, lim
             }
             p.fill(.{ .x = r.x + 8, .y = r.y + r.h - 2, .w = r.w - 16, .h = 2 }, if (w.focused) th.accent else gfx.mix(th.panel, th.line, 200));
             const app = apps.ofWindow(w.app);
-            const z = @min(isz, 24);
+            const z = part(h, 24);
             if (r.w >= z + 4) apps.drawIcon(p, if (app) |a| a.icon else w.app, if (app) |a| a.name else w.title, r.x + 8, @divTrunc(h - z, 2), z);
-            if (r.w > z + 40) _ = p.text(.{ .x = r.x + z + 15, .y = r.y, .w = r.w - z - 22, .h = r.h }, if (w.title.len > 0) w.title else w.app, look.font() - 1, if (w.minimized) th.dim else th.panel_text, .{});
+            if (r.w > z + 40) _ = p.text(.{ .x = r.x + z + 15, .y = r.y, .w = r.w - z - 22, .h = r.h }, if (w.title.len > 0) w.title else w.app, fs - 1, if (w.minimized) th.dim else th.panel_text, .{});
         }
         return room_w;
     }
@@ -184,22 +206,25 @@ fn piece(s: *Surf, p: *Paint, name: []const u8, x: i32, h: i32, right: bool, lim
         var b2: [48]u8 = undefined;
         const t1 = main.timeText(&b1, false);
         const t2 = main.dateText(&b2);
-        const w = @max(p.width(t1, look.font() + 1, true), p.width(t2, look.font() - 3, false)) + 22;
+        // A thin panel has room for the time alone.
+        const two = h >= 40;
+        const w = @max(p.width(t1, fs + 1, true), if (two) p.width(t2, fs - 3, false) else 0) + 22;
         const r = place(x, w, h, right);
         if (s.hit(r, 11, 0)) look.lit(p, r.inset(3), false);
         const mid = @divTrunc(h, 2);
-        _ = p.text(.{ .x = r.x, .y = mid - 19, .w = w, .h = 20 }, t1, look.font() + 1, th.panel_text, .{ .center = true, .bold = true });
-        _ = p.text(.{ .x = r.x, .y = mid, .w = w, .h = 17 }, t2, look.font() - 3, th.dim, .{ .center = true });
+        const up = part(h, 20);
+        _ = p.text(if (two) .{ .x = r.x, .y = mid - up + 1, .w = w, .h = up } else r, t1, fs + 1, th.panel_text, .{ .center = true, .bold = true });
+        if (two) _ = p.text(.{ .x = r.x, .y = mid, .w = w, .h = part(h, 17) }, t2, fs - 3, th.dim, .{ .center = true });
         return w;
     }
     if (eql(u8, name, "tray")) {
-        const w: i32 = @intCast(tray.items.items.len * 32);
+        const w: i32 = @as(i32, @intCast(tray.items.items.len)) * slot;
         if (w == 0) return 0;
         const x0 = if (right) x - w else x;
         for (tray.items.items, 0..) |t, i| {
-            const r: gfx.Rect = .{ .x = x0 + @as(i32, @intCast(i)) * 32, .y = 0, .w = 32, .h = h };
-            if (s.hit(r, 5, i)) look.lit(p, .{ .x = r.x, .y = 6, .w = 32, .h = h - 12 }, false);
-            tray.draw(p, t, r.x + 5, @divTrunc(h - 22, 2), 22);
+            const r: gfx.Rect = .{ .x = x0 + @as(i32, @intCast(i)) * slot, .y = 0, .w = slot, .h = h };
+            if (s.hit(r, 5, i)) look.lit(p, .{ .x = r.x, .y = 6, .w = slot, .h = h - 12 }, false);
+            tray.draw(p, t, r.x + 6, @divTrunc(h - small, 2), small);
         }
         return w;
     }
@@ -229,19 +254,19 @@ fn piece(s: *Surf, p: *Paint, name: []const u8, x: i32, h: i32, right: bool, lim
     }
     if (eql(u8, name, "battery")) {
         const bt = sys.battery orelse return 0;
-        const w = 62;
+        const w = small + 6 + p.width("100%", fs - 2, false) + 6;
         const r = place(x, w, h, right);
         if (s.hit(r, 8, 0)) look.lit(p, .{ .x = r.x, .y = 6, .w = w, .h = h - 12 }, false);
-        const y = @divTrunc(h - 22, 2);
+        const y = @divTrunc(h - small, 2);
         const col = if (bt.pct <= 15 and !bt.charging) th.alert_shine else th.accent;
-        p.fill(.{ .x = r.x + 7, .y = y + 8, .w = @intCast(bt.pct * 13 / 100), .h = 7 }, col);
-        look.sign(p, .battery, r.x + 3, y, 22, th.panel_text);
+        p.fill(.{ .x = r.x + 3 + @divTrunc(small * 4, 22), .y = y + @divTrunc(small * 8, 22), .w = @divTrunc(@as(i32, @intCast(bt.pct)) * small * 13, 2200), .h = @divTrunc(small * 7, 22) }, col);
+        look.sign(p, .battery, r.x + 3, y, small, th.panel_text);
         var b: [8]u8 = undefined;
-        _ = p.text(.{ .x = r.x + 28, .y = 0, .w = 34, .h = h }, std.fmt.bufPrint(&b, "{d}%", .{bt.pct}) catch "", look.font() - 2, if (bt.charging) th.accent else th.panel_text, .{});
+        _ = p.text(.{ .x = r.x + small + 6, .y = 0, .w = w - small - 6, .h = h }, std.fmt.bufPrint(&b, "{d}%", .{bt.pct}) catch "", fs - 2, if (bt.charging) th.accent else th.panel_text, .{});
         return w;
     }
     inline for ([_]Simple{ .{ "sound", .sound, .speaker }, .{ "network", .network, .wifi }, .{ "clipboard", .clipboard, .clipboard }, .{ "bell", .bell, .bell } }) |q| if (eql(u8, name, q[0])) {
-        const w = 34;
+        const w = slot;
         const r = place(x, w, h, right);
         if (s.hit(r, @intFromEnum(q[1]), 0)) look.lit(p, .{ .x = r.x, .y = 6, .w = w, .h = h - 12 }, false);
         const g: look.Sign = switch (q[1]) {
@@ -253,11 +278,15 @@ fn piece(s: *Surf, p: *Paint, name: []const u8, x: i32, h: i32, right: bool, lim
             },
             else => q[2],
         };
-        look.sign(p, g, r.x + 6, @divTrunc(h - 22, 2), 22, if (q[1] == .bell and notify.quiet) th.dim else th.panel_text);
-        if (q[1] == .bell and notify.unseen > 0) p.round(.{ .x = r.x + 21, .y = @divTrunc(h - 22, 2) - 1, .w = 9, .h = 9 }, 4, th.alert_shine);
+        look.sign(p, g, r.x + 6, @divTrunc(h - small, 2), small, if (q[1] == .bell and notify.quiet) th.dim else th.panel_text);
+        if (q[1] == .bell and notify.unseen > 0) p.round(.{ .x = r.x + small - 1, .y = @divTrunc(h - small, 2) - 1, .w = 9, .h = 9 }, 4, th.alert_shine);
         return w;
     };
     return 0;
+}
+/// A size that fits a panel of 52, for one of `h`.
+fn part(h: i32, v: i32) i32 {
+    return @divTrunc(v * h + 26, 52);
 }
 fn place(x: i32, w: i32, h: i32, right: bool) gfx.Rect {
     return .{ .x = if (right) x - w else x, .y = 0, .w = w, .h = h };
@@ -331,8 +360,6 @@ fn wheel(s: *Surf, d: f32) void {
     if (h.id == @intFromEnum(Id.sound)) quick.volumeAct(if (d < 0) "up" else "down");
     if (h.id == @intFromEnum(Id.desk)) room.send("do desktop {s}", .{if (d < 0) "previous" else "next"});
 }
-fn moved(_: *Surf, _: f32, _: f32) void {}
-fn left(_: *Surf) void {}
 
 fn ownMenu(s: *Surf, x: i32) void {
     _ = pop.fresh();

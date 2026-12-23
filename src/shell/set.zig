@@ -367,11 +367,12 @@ const pages = struct {
         step("How many", "desktops", 1, "");
         heading("On the desktop");
         toggle("Icons", "desktop.icons", s.desktop_icons);
+        step("Icon size", "desktop_icon_size", 4, "");
         label("Widgets");
         var x: i32 = CX;
         for (dsk.all_widgets, [_][]const u8{ "Clock", "System", "Processor cores", "Memory", "Disk", "Network" }, 0..) |w, l, i| chip(&x, CX, l, dsk.hasWidget(w), .{ .call = .{ .f = flipWidget, .arg = i } });
         Y += 44;
-        note("Drag icons and widgets anywhere. They stay where you put them.");
+        note("Drag icons and widgets anywhere, and drag a widget's edge to resize it. Ctrl and the mouse wheel resize the icons.");
         button(.{ .x = X, .y = Y, .w = 230, .h = 32 }, "Line everything up again", false, .{ .call = .{ .f = tidy, .arg = 0 } });
         Y += 44;
         heading("Windows");

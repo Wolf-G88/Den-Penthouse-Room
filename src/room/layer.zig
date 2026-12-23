@@ -13,6 +13,7 @@ const gpa = S.gpa;
 pub const Layer = struct {
     ls: *c.wlr_layer_surface_v1,
     scene: *c.wlr_scene_layer_surface_v1,
+    late: bool = false,
     owner: S.Owner = undefined,
     l_commit: c.wl_listener = std.mem.zeroes(c.wl_listener),
     l_map: c.wl_listener = std.mem.zeroes(c.wl_listener),
@@ -29,7 +30,7 @@ pub const Layer = struct {
             arrange(o);
             if (!std.meta.eql(before, o.work)) view.rearrange();
             if (y.ls.surface.*.mapped) input.layerFocus(y);
-        }
+        } else if (y.late) arrange(o);
     }
     fn onMap(y: *Layer, _: ?*anyopaque) void {
         input.layerFocus(y);
@@ -102,6 +103,16 @@ pub fn arrange(o: *Output) void {
                 if (y.out() != o or y.ls.current.layer != n or !y.ls.initialized) continue;
                 if ((y.ls.current.exclusive_zone > 0) != reserves) continue;
                 c.wlr_scene_layer_surface_v1_configure(y.scene, &full, &work);
+                // Until its new height is drawn, it stands on the edge it
+                // belongs to with the old one.
+                const st = y.ls.current;
+                const e = c.ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | c.ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
+                const now = y.ls.surface.*.current.height;
+                y.late = st.anchor & e == c.ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM and st.desired_height > 0 and now > 0 and now != @as(i32, @intCast(st.desired_height));
+                if (y.late) {
+                    const n_ = &y.scene.tree.*.node;
+                    c.wlr_scene_node_set_position(n_, n_.x, n_.y + @as(i32, @intCast(st.desired_height)) - now);
+                }
             }
         }
     }

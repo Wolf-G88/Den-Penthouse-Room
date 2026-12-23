@@ -18,7 +18,21 @@ const W = 640;
 const H = 566;
 const LW = 186;
 const RH = 42;
-const do: wl.Do = .{ .draw = draw, .act = act, .key = key, .wheel = wheel, .closed = pop.gone };
+const do: wl.Do = .{ .draw = draw, .act = act, .key = key, .wheel = wheel, .closed = pop.gone, .resized = fits, .stretch = &.{ .sides = sides, .limits = limits, .done = pulled } };
+fn sides(_: *Surf) wl.Sides {
+    // The corner at the menu button stays where it is.
+    return if (panel.top()) .{ .r = true, .b = true } else .{ .r = true, .t = true };
+}
+fn limits(s: *Surf) [4]i32 {
+    const a = panel.area(s.o.out.?);
+    return .{ 400, 300, a.w, a.h };
+}
+fn pulled(_: *Surf, r: gfx.Rect) void {
+    desk.keepSize("menu", r.w, r.h);
+}
+fn fits(s: *Surf) void {
+    scroll = @min(scroll, found.items.len -| rows(s));
+}
 var query: std.ArrayList(u8) = .empty;
 var found: std.ArrayList(usize) = .empty;
 var at: usize = 0;
@@ -35,7 +49,8 @@ pub fn toggle() void {
     apps.reload();
     filter();
     const z = desk.sizeOf(o);
-    _ = pop.open(.{ .name = "den-room-start", .do = &do, .w = W, .h = H, .out = o }, 6, if (panel.top()) 0 else z[1]);
+    const kept = desk.keptSize("menu") orelse .{ W, H };
+    _ = pop.open(.{ .name = "den-room-start", .do = &do, .w = @max(400, kept[0]), .h = @max(300, kept[1]), .out = o }, 6, if (panel.top()) 0 else z[1]);
 }
 fn filter() void {
     found.clearRetainingCapacity();
@@ -82,6 +97,8 @@ fn draw(s: *Surf, p: *Paint) void {
     _ = p.text(.{ .x = 54, .y = 30, .w = LW - 60, .h = 18 }, "ROOM", look.font() - 3, th.accent, .{ .bold = true });
     var y: i32 = 62;
     for (places, 0..) |q, i| {
+        // A small menu keeps the lower ones, which nothing else opens.
+        if (y + 39 > s.h - 12 - 3 * 39 - 7) break;
         place(s, p, y, q, 1, i);
         y += 39;
     }

@@ -364,7 +364,14 @@ pub fn startMove(v: *View) void {
     c.wlr_seat_pointer_notify_clear_focus(S.seat);
 }
 pub fn startResize(v: *View, edges: u32) void {
-    if (v.full or v.place != .free or drag != .none or edges == 0 or !v.mapped) return;
+    if (v.full or v.place == .max or drag != .none or edges == 0 or !v.mapped) return;
+    if (v.place != .free) {
+        // Snapped to a side: it goes on from the size it has there.
+        const b = v.box;
+        v.setPlace(.free);
+        v.saved = b;
+        v.setBox(b);
+    }
     drag = .resize;
     drag_view = v;
     grab_x = S.cursor.x;
@@ -521,6 +528,11 @@ fn edgesAt(v: *View, x: f64, y: f64) u32 {
     if (y < corner) e |= c.WLR_EDGE_TOP else if (y > h - corner) e |= c.WLR_EDGE_BOTTOM;
     return e;
 }
+/// The top edge of a window at the top of the screen has nothing above it to
+/// take hold of, so the first dots of its title bar do.
+fn barEdge(v: *View, h: Hit) bool {
+    return v.place != .max and h.y < 4 and v.buttonAt(h.x, h.y) == .none;
+}
 fn setHover(v: ?*View, b: view.Button) void {
     if (hover) |h| if (h != v and h.hover != .none) {
         h.hover = .none;
@@ -582,7 +594,7 @@ fn pointAt(time: u32) void {
         const v = o.view;
         if (h.node == &v.bar.node) {
             setHover(v, v.buttonAt(h.x, h.y));
-            return setShape("default");
+            return setShape(if (barEdge(v, h)) "n-resize" else "default");
         }
         if (h.node == &v.edge.node) {
             setHover(null, .none);
@@ -682,6 +694,7 @@ fn barPress(v: *View, e: *c.wlr_pointer_button_event, h: Hit) void {
         .close => return v.close(),
         .none => {},
     }
+    if (barEdge(v, h)) return startResize(v, c.WLR_EDGE_TOP);
     const p = last_press;
     last_press = .{ .time = e.time_msec, .view = v, .x = S.cursor.x, .y = S.cursor.y };
     if (p.view == v and e.time_msec -% p.time < 450 and @abs(p.x - S.cursor.x) < 6 and @abs(p.y - S.cursor.y) < 6) {
@@ -690,10 +703,24 @@ fn barPress(v: *View, e: *c.wlr_pointer_button_event, h: Hit) void {
     }
     startMove(v);
 }
+var wheel: f64 = 0;
 fn onAxis(_: *@TypeOf(links), d: ?*anyopaque) void {
     const e: *c.wlr_pointer_axis_event = @ptrCast(@alignCast(d));
     active();
     if (overview.active()) return;
+    // Ctrl and the wheel over the desktop itself resize its icons.
+    if (e.orientation == c.WL_POINTER_AXIS_VERTICAL_SCROLL and c.wlr_keyboard_get_modifiers(c.wlr_seat_get_keyboard(S.seat)) & keys.all == c.WLR_MODIFIER_CTRL) {
+        const h = at(S.cursor.x, S.cursor.y);
+        if (h.owner) |o| if (o.* == .layer and o.layer.ls.current.layer <= c.ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM) {
+            // Touchpads send many small steps.
+            if (wheel * e.delta < 0) wheel = 0;
+            wheel += e.delta;
+            if (@abs(wheel) < 15) return;
+            @import("ipc.zig").tell(if (wheel < 0) "do icon-size up" else "do icon-size down");
+            wheel = 0;
+            return;
+        };
+    }
     c.wlr_seat_pointer_notify_axis(S.seat, e.time_msec, e.orientation, e.delta, e.delta_discrete, e.source, e.relative_direction);
 }
 fn onFrame(_: *@TypeOf(links), _: ?*anyopaque) void {
