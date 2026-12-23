@@ -252,6 +252,9 @@ fn act(s: *Surf, id: u32, arg: usize, _: u32) void {
         .set => |v| {
             finish();
             said = "";
+            var b: [32]u8 = undefined;
+            const most = conf.within(&b, v[0], v[1]);
+            if (!std.mem.eql(u8, most, v[1])) say("{s} is as far as this goes.", .{most});
             main.save(v[0], v[1]);
         },
         .call => |v| {

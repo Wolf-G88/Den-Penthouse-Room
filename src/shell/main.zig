@@ -149,6 +149,7 @@ fn greet(_: usize) void {
     if (conf.safe_mode) notify.say("dialog-warning", "Started with the built-in settings", "Something kept failing with your own ones. They are still in ~/.config/den-room.", "") else if (room.st.restarts > 0) notify.say("", "The shell was restarted", "Your windows were not touched.", "");
 }
 var last_problem: u64 = 0;
+var checked = false;
 var told = false;
 fn onChange() void {
     if (settings_only) return set.redraw();
@@ -171,7 +172,12 @@ fn onChange() void {
     const list = room.st.problems.items;
     var h: u64 = 0;
     for (list) |p| h ^= std.hash.Wyhash.hash(1, p);
-    if (h != last_problem and list.len > 0) notify.say("dialog-warning", "A line in your settings was skipped", list[0], "");
+    if (h != last_problem and list.len > 0) {
+        // At login nobody just changed anything: the log has it, and
+        // `den-room check` tells.
+        if (checked) notify.say("dialog-warning", "A line in your settings was skipped", list[0], "") else for (list) |p| std.log.warn("{s}", .{p});
+    }
+    checked = true;
     last_problem = h;
 }
 var started = false;

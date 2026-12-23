@@ -178,9 +178,9 @@ fn apply(comptime name: []const u8, slot: anytype, v: []const u8) bool {
         i32, f32 => {
             const n = if (T == i32) std.fmt.parseInt(i32, v, 10) catch return false else std.fmt.parseFloat(f32, v) catch return false;
             if (T == f32 and !std.math.isFinite(n)) return false;
-            // Too big or too small means as far as it goes.
             const lim = @field(limits, name);
-            slot.* = std.math.clamp(n, lim[0], lim[1]);
+            if (n < lim[0] or n > lim[1]) return false;
+            slot.* = n;
         },
         else => slot.* = std.meta.stringToEnum(T, v) orelse return false,
     }
@@ -276,9 +276,9 @@ pub fn edited(a: std.mem.Allocator, text: []const u8, key: []const u8, value: ?[
 pub fn within(b: []u8, key: []const u8, value: []const u8) []const u8 {
     inline for (std.meta.fields(Settings)) |f| if (f.type == i32 or f.type == f32) {
         if (std.mem.eql(u8, key, comptime keyName(f.name))) {
-            var v: f.type = 0;
-            if (!apply(f.name, &v, value)) return value;
-            return std.fmt.bufPrint(b, "{d}", .{v}) catch value;
+            const n = (if (f.type == i32) std.fmt.parseInt(i32, value, 10) else std.fmt.parseFloat(f32, value)) catch return value;
+            const lim = @field(limits, f.name);
+            return std.fmt.bufPrint(b, "{d}", .{std.math.clamp(n, lim[0], lim[1])}) catch value;
         }
     };
     return value;
@@ -317,11 +317,10 @@ pub fn clock(v: []const u8) ?i32 {
 
 test "good lines are used and bad ones are reported" {
     const t = std.testing;
-    var c = parse("# hi\npanel.size = 50\ndesktops = many\nfont.size = 99\nnight.mode = auto\nnonsense\nscreen.HDMI-A-1 = scale 2\nscreen.off = 5\nstart = foo --bar\n");
+    var c = parse("# hi\npanel.size = 50\ndesktops = 99\nnight.mode = auto\nnonsense\nscreen.HDMI-A-1 = scale 2\nscreen.off = 5\nstart = foo --bar\n");
     defer c.deinit();
     try t.expectEqual(@as(i32, 50), c.s.panel_size);
     try t.expectEqual(@as(i32, 6), c.s.desktops);
-    try t.expectEqual(@as(i32, 32), c.s.font_size);
     try t.expectEqual(Night.auto, c.s.night_mode);
     try t.expectEqual(@as(i32, 5), c.s.screen_off);
     try t.expectEqual(@as(usize, 2), c.problems.items.len);

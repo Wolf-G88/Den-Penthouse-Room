@@ -1,8 +1,10 @@
 den-penthouse-room (0.1.13) unstable; urgency=low
 
-  * The - and + buttons in Settings stop at the smallest and biggest value. A
-    number past them that is already in room.conf counts as the nearest one,
-    instead of being skipped with a notice at every login.
+  * The - and + buttons in Settings stop at the smallest and biggest value,
+    and say so.
+  * No notice at login about a line in the settings that can't be used. The
+    log has it, and den-room check tells. After changing a file by hand the
+    notice still comes at once.
 
  -- Wolf Tech <Wolf-G88@users.noreply.github.com>  Wed, 23 Dec 2026 18:20:00 +0000
 
