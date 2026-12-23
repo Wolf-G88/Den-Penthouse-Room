@@ -133,6 +133,9 @@ fn reload(_: usize) void {
     old.deinit();
 }
 
+fn greet(_: usize) void {
+    if (conf.safe_mode) notify.say("dialog-warning", "Started with the built-in settings", "Something kept failing with your own ones. They are still in ~/.config/den-room.", "") else if (room.st.restarts > 0) notify.say("", "The shell was restarted", "Your windows were not touched.", "");
+}
 var last_problem: u64 = 0;
 var told = false;
 fn onChange() void {
@@ -150,7 +153,8 @@ fn onChange() void {
     panel.redraw();
     if (!told) {
         told = true;
-        if (conf.safe_mode) notify.say("dialog-warning", "Started with the built-in settings", "Something kept failing with your own ones. They are still in ~/.config/den-room.", "") else if (room.st.restarts > 0) notify.say("", "The shell was restarted", "Your windows were not touched.", "");
+        // Once the panel has its place, so the card lands above it.
+        run.after(500, greet, 0);
     }
     const list = room.st.problems.items;
     var h: u64 = 0;

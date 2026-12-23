@@ -24,7 +24,7 @@ pub fn font() i32 {
 /// A dark glass card. `strong` ones hold text over windows, so less shows through.
 pub fn card(p: *Paint, r: gfx.Rect, strong: bool) void {
     const cut: i32 = 12;
-    const a: u32 = if (strong) 246 else 216;
+    const a: u32 = if (strong) 256 else 216;
     // Rows, so the cut corners are part of the shape.
     const q = p.r(r);
     const k = p.n(cut);
@@ -88,7 +88,7 @@ pub fn button(p: *Paint, r: gfx.Rect, label: []const u8, kind: enum { plain, mai
 pub fn bar(p: *Paint, r: gfx.Rect, v0: f32, col: u32) void {
     const v = if (std.math.isFinite(v0)) std.math.clamp(v0, 0, 1) else 0;
     const q = p.r(r);
-    p.cv.fill(q, gfx.mix(th.surface, col, 44));
+    p.cv.fill(q, gfx.mix(th.surface, th.raised, 200));
     const w: i32 = @intFromFloat(@as(f32, @floatFromInt(q.w)) * v);
     var y: i32 = 0;
     while (y < q.h) : (y += 1) {
@@ -101,7 +101,7 @@ pub fn bar(p: *Paint, r: gfx.Rect, v0: f32, col: u32) void {
 pub fn column(p: *Paint, r: gfx.Rect, v0: f32, col: u32) void {
     const v = if (std.math.isFinite(v0)) std.math.clamp(v0, 0, 1) else 0;
     const q = p.r(r);
-    p.cv.fill(q, gfx.mix(th.surface, col, 44));
+    p.cv.fill(q, gfx.mix(th.surface, th.raised, 200));
     const h: i32 = @intFromFloat(@ceil(@as(f32, @floatFromInt(q.h)) * v));
     var x: i32 = 0;
     while (x < q.w) : (x += 1) {

@@ -263,6 +263,6 @@ test "changing one setting keeps the rest of the file" {
 test "every setting has a file name and sane default" {
     var c = parse("");
     defer c.deinit();
-    inline for (std.meta.fields(Settings)) |f| try std.testing.expect(keyName(f.name).len == f.name.len);
+    inline for (std.meta.fields(Settings)) |f| try std.testing.expect((comptime keyName(f.name)).len == f.name.len);
     try std.testing.expectEqual(@as(?i32, 20 * 60), clock(c.s.night_from));
 }

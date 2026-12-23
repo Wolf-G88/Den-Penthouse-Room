@@ -1,0 +1,72 @@
+# Den Penthouse Room
+
+A lean desktop for Linux by Wolf Tech, written in Zig. It is made to stand in
+for KDE Plasma: panel, start menu, widgets, notifications, settings, sound,
+network, screens. It starts nothing you did not ask for.
+
+Version 0.1.0 is the first one. Please keep your present desktop installed
+while you try it.
+
+## Install
+
+On Debian 13 or later, or Ubuntu 24.04 or later:
+
+    sudo apt install "./Den Penthouse Room.deb"
+
+Log out. On the login screen, choose **Den Penthouse Room** where the desktop
+is picked, then log in. To go back, log out and pick the other one.
+
+[Den Penthouse](https://github.com/Wolf-G88/Den-Penthouse) is its file manager
+and opens with Meta+E.
+
+## Good to know
+
+| Keys | |
+|---|---|
+| Meta | Start menu |
+| Meta+E, Meta+Enter | Den Penthouse, terminal |
+| Meta+1 to 6 | Go to a desktop (with Shift: send the window there) |
+| Meta+Tab | All desktops on one wall |
+| Alt+Tab | Switch windows |
+| Meta+arrows | Snap |
+| Print, Shift+Print | Screenshot, of an area |
+| Meta+V | Clipboard history |
+| Meta+L, Ctrl+Alt+Delete | Lock, power |
+| Ctrl+Alt+Backspace | Restart the shell. No window closes. |
+
+Title bars have two buttons, minimize and close. Double-click one to maximize.
+
+Everything can be changed in Settings, or by hand in `~/.config/den-room`:
+`room.conf`, `shortcuts.conf`, `themes/*.theme`. Changes apply when you save.
+`den-room check` names mistakes. A line with a mistake is skipped; it can never
+keep you from logging in.
+
+## If something goes wrong
+
+- The shell (everything around the windows) is a program of its own. If it
+  stops it is back in a moment, and your windows and tabs were never touched.
+- If the window manager itself stops, it starts again, but the programs that
+  were open are closed. After a second time it uses built-in settings and no
+  graphics card, and after a fifth you are back at the login screen.
+- What happened is written in `~/.local/state/den-room/log`.
+
+NVIDIA cards need `nvidia-drm.modeset=1`, as every Wayland desktop does.
+
+## Build
+
+Needs Zig 0.15.2 and, on Debian or Ubuntu:
+
+    sudo apt install meson ninja-build pkg-config libwayland-dev libdrm-dev \
+      libxkbcommon-dev libpixman-1-dev libegl-dev libgles-dev libgbm-dev \
+      libudev-dev libseat-dev libinput-dev hwdata libexpat1-dev libffi-dev libxml2-dev \
+      libxcb1-dev libxcb-composite0-dev libxcb-ewmh-dev libxcb-icccm4-dev \
+      libxcb-render0-dev libxcb-res0-dev libxcb-xfixes0-dev
+    zig build            # zig-out/bin
+    zig build test
+    pkg/make.sh          # dist/*.deb
+
+wlroots and libdisplay-info are built in from `vendor/`.
+
+## Licence
+
+MIT. What others wrote is named in `pkg/copyright`.

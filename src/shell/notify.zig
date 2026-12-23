@@ -344,14 +344,14 @@ fn drawList(s: *Surf, p: *Paint) void {
         face_(s, p, n, y, s.w);
         var b: [32]u8 = undefined;
         _ = p.text(.{ .x = s.w - 130, .y = y + 12, .w = 84, .h = 20 }, main.timeOf(&b, n.time), look.font() - 3, th.dim, .{ .right = true });
-        _ = p.cv.push(full);
+        p.cv.clip = full;
         if (y > top - 10) {
             const x: gfx.Rect = .{ .x = s.w - 42, .y = y + 10, .w = 24, .h = 24 };
             if (s.hit(x, 4, n.id)) p.round(x, 5, th.alert);
             p.icon(.close, x.x + 5, x.y + 5, 14, th.dim);
         }
     }
-    _ = p.cv.push(old);
+    p.cv.clip = old;
 }
 pub fn tile(s: *Surf, p: *Paint, r: gfx.Rect, g: look.Sign, label: []const u8, on: bool, id: u32) void {
     const hot = s.hit(r, id, 0);

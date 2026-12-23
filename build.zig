@@ -39,6 +39,7 @@ pub fn build(b: *std.Build) void {
     shell.addImport("common", common);
     shell.addCSourceFile(.{ .file = b.path("vendor/pictures.c"), .flags = &.{ "-O2", "-fno-sanitize=undefined" } });
     shell.addOptions("options", opts);
+    shell.addAnonymousImport("shortcuts", .{ .root_source_file = b.path("src/room/shortcuts.conf") });
     system(b, shell);
     shell.addIncludePath(gen.path(b, "client"));
     for (protocols) |p| shell.addCSourceFile(.{ .file = gen.path(b, b.fmt("client/{s}.c", .{p})), .flags = &.{"-O2"} });
@@ -46,6 +47,7 @@ pub fn build(b: *std.Build) void {
 
     for ([_]struct { []const u8, *std.Build.Module }{ .{ "den-room", room }, .{ "den-room-shell", shell } }) |e| {
         const exe = b.addExecutable(.{ .name = e[0], .root_module = e[1] });
+        exe.pie = true;
         exe.step.dependOn(&deps.step);
         b.installArtifact(exe);
     }

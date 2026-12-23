@@ -1,3 +1,835 @@
+//! The settings window. It only edits the plain text files in
+//! ~/.config/den-room, so everything here can be done by hand too.
+const std = @import("std");
+const wl = @import("wl.zig");
+const c = wl.c;
+const look = @import("look.zig");
+const room = @import("room.zig");
+const run = @import("run.zig");
+const pop = @import("pop.zig");
+const desk = @import("desk.zig");
+const main = @import("main.zig");
+const common = @import("common");
+const conf = common.conf;
+const theme = common.theme;
+const gfx = common.gfx;
+const Surf = wl.Surf;
+const Paint = wl.Paint;
+const gpa = std.heap.c_allocator;
+
 pub var gone = false;
-pub fn redraw() void {}
-pub fn open(_: []const u8) !void {}
+var win: *Surf = undefined;
+const Page = enum { look, desktop, panel, fonts, colours, screens, input, shortcuts, programs, login, about };
+const names = [_]struct { Page, []const u8, look.Sign }{
+    .{ .look, "Look", .paw },            .{ .colours, "Colours", .moon },   .{ .fonts, "Fonts and icons", .clipboard },
+    .{ .desktop, "Desktop", .screen },   .{ .panel, "Panel", .terminal },   .{ .screens, "Screens", .screen },
+    .{ .input, "Keyboard, mouse", .mic }, .{ .shortcuts, "Shortcuts", .gear }, .{ .programs, "Programs", .globe },
+    .{ .login, "Login", .lock },         .{ .about, "About", .bell },
+};
+var page: Page = .look;
+var scroll: i32 = 0;
+var tall: i32 = 0;
+var said: []const u8 = "";
+var said_buf: [300]u8 = undefined;
+
+const SW = 200;
+const do: wl.Do = .{ .draw = draw, .act = act, .press = pressed, .wheel = wheel, .key = key, .closed = closed };
+fn closed(_: *Surf) void {
+    gone = true;
+}
+pub fn open(p: []const u8) !void {
+    page = std.meta.stringToEnum(Page, p) orelse .look;
+    run.ask("fc-list : family 2>/dev/null | cut -d, -f1 | sort -u", "", 0, onFonts);
+    login = loginState();
+    win = Surf.window(.{ .name = "", .do = &do, .w = 920, .h = 640, .clear = false }, "Settings", "den-room-settings") orelse return error.NoWindow;
+}
+pub fn redraw() void {
+    win.redraw();
+}
+fn say(comptime f: []const u8, a: anytype) void {
+    said = std.fmt.bufPrint(&said_buf, f, a) catch "";
+}
+
+// A page is described from top to bottom each time it is drawn. What can be
+// clicked is remembered in `acts`.
+
+const Act = union(enum) {
+    set: [2][]const u8,
+    call: struct { f: *const fn (usize) void, arg: usize },
+    edit: Field,
+};
+const Field = struct { key: []const u8, value: []const u8, to: *const fn ([]const u8, []const u8) void };
+var frame: std.heap.ArenaAllocator = .init(gpa);
+var acts: std.ArrayList(Act) = .empty;
+var S: *Surf = undefined;
+var P: *Paint = undefined;
+var Y: i32 = 0;
+const X = SW + 28;
+fn R() i32 {
+    return P.w - 28;
+}
+fn A() std.mem.Allocator {
+    return frame.allocator();
+}
+fn print(comptime f: []const u8, a: anytype) []const u8 {
+    return std.fmt.allocPrint(A(), f, a) catch "";
+}
+fn seen(h: i32) bool {
+    return Y + h > 0 and Y < P.h;
+}
+fn button(r: gfx.Rect, what: []const u8, on: bool, a: Act) void {
+    acts.append(A(), a) catch return;
+    if (r.y + r.h < 0 or r.y > P.h) return;
+    const hot = S.hit(r, 2, acts.items.len - 1);
+    look.button(P, r, what, if (on) .main else .plain, hot);
+}
+fn heading(s: []const u8) void {
+    Y += 10;
+    if (seen(30)) _ = P.text(.{ .x = X, .y = Y, .w = R() - X, .h = 30 }, s, look.font() + 3, look.th.accent, .{ .bold = true });
+    Y += 36;
+}
+fn note(s: []const u8) void {
+    var lines: [8][]const u8 = undefined;
+    const n = pop.wrap(P, s, look.font() - 1, R() - X, &lines);
+    for (lines[0..n]) |l| {
+        if (seen(20)) _ = P.text(.{ .x = X, .y = Y, .w = R() - X, .h = 20 }, l, look.font() - 1, look.th.dim, .{});
+        Y += 20;
+    }
+    Y += 8;
+}
+fn label(s: []const u8) void {
+    if (seen(34)) _ = P.text(.{ .x = X, .y = Y, .w = 200, .h = 34 }, s, look.font(), look.th.text, .{});
+}
+const CX = X + 210;
+fn toggle(s: []const u8, k: []const u8, on: bool) void {
+    label(s);
+    const r: gfx.Rect = .{ .x = CX, .y = Y + 4, .w = 52, .h = 26 };
+    acts.append(A(), .{ .set = .{ k, if (on) "no" else "yes" } }) catch return;
+    if (seen(34)) {
+        const hot = S.hit(.{ .x = X, .y = Y, .w = CX - X + 60, .h = 34 }, 2, acts.items.len - 1);
+        P.round(r, 13, if (hot) look.th.accent else look.th.line);
+        P.round(r.inset(1), 12, if (on) look.th.accent_deep else look.th.raised);
+        P.round(.{ .x = if (on) r.x + 29 else r.x + 4, .y = r.y + 4, .w = 18, .h = 18 }, 9, if (on) look.th.accent_text else look.th.dim);
+    }
+    Y += 40;
+}
+const Choice = struct { []const u8, []const u8 };
+/// Buttons in a row, wrapping; the chosen one is lit.
+fn choice(s: []const u8, k: []const u8, cur: []const u8, list: []const Choice) void {
+    label(s);
+    var x: i32 = CX;
+    for (list) |o| chip(&x, CX, o[0], std.mem.eql(u8, o[1], cur), .{ .set = .{ k, o[1] } });
+    Y += 40;
+}
+fn chip(x: *i32, left: i32, s: []const u8, on: bool, a: Act) void {
+    const w = P.width(s, look.font(), on) + 24;
+    if (x.* + w > R() and x.* > left) {
+        x.* = left;
+        Y += 36;
+    }
+    button(.{ .x = x.*, .y = Y + 2, .w = w, .h = 30 }, s, on, a);
+    x.* += w + 6;
+}
+fn step(s: []const u8, comptime f: []const u8, by: i32, unit: []const u8) void {
+    const cur = @field(look.cfg.s, f);
+    const k = comptime conf.keyName(f);
+    label(s);
+    button(.{ .x = CX, .y = Y + 2, .w = 34, .h = 30 }, "-", false, .{ .set = .{ k, print("{d}", .{cur - by}) } });
+    if (seen(34)) _ = P.text(.{ .x = CX + 38, .y = Y, .w = 84, .h = 34 }, print("{d}{s}", .{ cur, unit }), look.font(), look.th.text, .{ .center = true, .bold = true });
+    button(.{ .x = CX + 126, .y = Y + 2, .w = 34, .h = 30 }, "+", false, .{ .set = .{ k, print("{d}", .{cur + by}) } });
+    Y += 40;
+}
+var editing: std.ArrayList(u8) = .empty;
+var editing_key: std.ArrayList(u8) = .empty;
+var editing_to: ?*const fn ([]const u8, []const u8) void = null;
+fn field(s: []const u8, k: []const u8, cur: []const u8, hint: []const u8, to: *const fn ([]const u8, []const u8) void) void {
+    label(s);
+    box(.{ .x = CX, .y = Y + 1, .w = R() - CX, .h = 32 }, k, cur, hint, to);
+    Y += 40;
+}
+fn box(r: gfx.Rect, k0: []const u8, cur: []const u8, hint: []const u8, to: *const fn ([]const u8, []const u8) void) void {
+    const k = A().dupe(u8, k0) catch return;
+    const v = A().dupe(u8, cur) catch return;
+    acts.append(A(), .{ .edit = .{ .key = k, .value = v, .to = to } }) catch return;
+    if (r.y + r.h < 0 or r.y > P.h) return;
+    const on = editing_to == to and std.mem.eql(u8, editing_key.items, k);
+    const hot = S.hit(r, 2, acts.items.len - 1);
+    P.round(r, 6, if (on or hot) look.th.accent else look.th.line);
+    P.round(r.inset(1), 5, gfx.mix(look.th.surface, look.th.raised, 60));
+    const t = if (on) editing.items else v;
+    const w = P.text(.{ .x = r.x + 10, .y = r.y, .w = r.w - 18, .h = r.h }, if (t.len > 0) t else hint, look.font(), if (t.len > 0) look.th.text else look.th.dim, .{});
+    if (on) P.fill(.{ .x = r.x + 11 + (if (t.len > 0) w else 0), .y = r.y + 7, .w = 2, .h = r.h - 14 }, look.th.accent);
+}
+fn setField(k: []const u8, v: []const u8) void {
+    main.save(k, v);
+}
+fn finish() void {
+    const f = editing_to orelse return;
+    editing_to = null;
+    f(editing_key.items, std.mem.trim(u8, editing.items, " "));
+}
+
+fn draw(s: *Surf, p: *Paint) void {
+    _ = frame.reset(.retain_capacity);
+    acts = .empty;
+    S = s;
+    P = p;
+    const th = &look.th;
+    p.fill(.{ .w = s.w, .h = s.h }, th.surface);
+    const top = p.cv.push(p.r(.{ .x = SW, .w = s.w - SW, .h = s.h - @as(i32, if (said.len > 0) 38 else 0) }));
+    Y = 14 - scroll;
+    switch (page) {
+        inline else => |t| @field(pages, @tagName(t))(),
+    }
+    tall = Y + scroll + 20;
+    p.cv.clip = top;
+    if (said.len > 0) {
+        p.fill(.{ .x = SW, .y = s.h - 38, .w = s.w - SW, .h = 38 }, th.accent_deep);
+        _ = p.text(.{ .x = X, .y = s.h - 38, .w = R() - X, .h = 38 }, said, look.font(), th.accent_text, .{});
+    }
+    if (tall > s.h) {
+        const h: f32 = @floatFromInt(s.h);
+        const k = h / @as(f32, @floatFromInt(tall));
+        p.fill(.{ .x = s.w - 7, .y = @intFromFloat(@as(f32, @floatFromInt(scroll)) * k), .w = 4, .h = @intFromFloat(h * k) }, th.accent_deep);
+    }
+    // The side last, over anything that was cut off.
+    p.fill(.{ .w = SW, .h = s.h }, th.panel);
+    p.fill(.{ .x = SW, .w = 1, .h = s.h }, th.line);
+    for (names, 0..) |n, i| {
+        const r: gfx.Rect = .{ .x = 8, .y = 14 + @as(i32, @intCast(i)) * 42, .w = SW - 16, .h = 38 };
+        const on = n[0] == page;
+        const hot = s.hit(r, 1, i);
+        if (on or hot) look.lit(p, r, on);
+        const col = if (on) th.accent_text else th.panel_text;
+        look.sign(p, n[2], r.x + 10, r.y + 9, 20, if (on) col else th.accent);
+        _ = p.text(.{ .x = r.x + 40, .y = r.y, .w = r.w - 44, .h = r.h }, n[1], look.font(), col, .{ .bold = on });
+    }
+}
+fn go(p: Page) void {
+    page = p;
+    scroll = 0;
+    said = "";
+    if (p == .login) login = loginState();
+    redraw();
+}
+fn pressed(s: *Surf, _: u32, _: f32, _: f32) void {
+    finish();
+    s.redraw();
+}
+fn act(s: *Surf, id: u32, arg: usize, _: u32) void {
+    defer s.redraw();
+    if (id == 1) {
+        finish();
+        return go(names[arg][0]);
+    }
+    if (arg >= acts.items.len) return;
+    switch (acts.items[arg]) {
+        .set => |v| {
+            finish();
+            said = "";
+            main.save(v[0], v[1]);
+        },
+        .call => |v| {
+            finish();
+            v.f(v.arg);
+        },
+        .edit => |v| {
+            if (editing_to == v.to and std.mem.eql(u8, editing_key.items, v.key)) return;
+            const k = gpa.dupe(u8, v.key) catch return;
+            defer gpa.free(k);
+            const t = gpa.dupe(u8, v.value) catch return;
+            defer gpa.free(t);
+            finish();
+            editing.clearRetainingCapacity();
+            editing.appendSlice(gpa, t) catch {};
+            editing_key.clearRetainingCapacity();
+            editing_key.appendSlice(gpa, k) catch {};
+            editing_to = v.to;
+        },
+    }
+}
+fn wheel(s: *Surf, d: f32) void {
+    scroll = std.math.clamp(scroll + @as(i32, @intFromFloat(d * 4)), 0, @max(0, tall - s.h));
+    s.redraw();
+}
+fn key(s: *Surf, k: wl.Key) void {
+    defer s.redraw();
+    if (editing_to == null) {
+        switch (k.sym) {
+            c.XKB_KEY_Escape => {
+                gone = true;
+            },
+            c.XKB_KEY_Next => wheel(s, 100),
+            c.XKB_KEY_Prior => wheel(s, -100),
+            c.XKB_KEY_Down => wheel(s, 12),
+            c.XKB_KEY_Up => wheel(s, -12),
+            else => {},
+        }
+        return;
+    }
+    switch (k.sym) {
+        c.XKB_KEY_Escape => editing_to = null,
+        c.XKB_KEY_Return, c.XKB_KEY_KP_Enter, c.XKB_KEY_Tab => finish(),
+        c.XKB_KEY_BackSpace => while (editing.pop()) |ch| {
+            if (ch & 0xc0 != 0x80) break;
+        },
+        else => if (!k.mods.ctrl and !k.mods.alt) editing.appendSlice(gpa, k.text) catch {} else if (k.sym == c.XKB_KEY_u) editing.clearRetainingCapacity(),
+    }
+}
+
+// Pages
+
+const pages = struct {
+    pub fn look() void {
+        const s = &lk.cfg.s;
+        heading("Theme");
+        var x: i32 = X;
+        for (theme.built_in) |t| chip(&x, X, print("{c}{s}", .{ std.ascii.toUpper(t.name[0]), t.name[1..] }), std.mem.eql(u8, t.name, s.theme), .{ .set = .{ "theme", t.name } });
+        for (userThemes()) |t| chip(&x, X, t, std.mem.eql(u8, t, s.theme), .{ .set = .{ "theme", t } });
+        Y += 42;
+        for (theme.built_in) |t| if (std.mem.eql(u8, t.name, s.theme)) note(t.about);
+        if (lk.why.items.len > 0) note(lk.why.items);
+        note("Make your own under Colours, or drop a .theme file into ~/.config/den-room/themes. Every theme is checked first: it can only hold colours, and text has to stay readable.");
+        heading("Wallpaper");
+        choice("How it fits", "wallpaper.mode", @tagName(s.wallpaper_mode), &.{ .{ "Fill", "fill" }, .{ "Fit", "fit" }, .{ "Center", "center" }, .{ "Tile", "tile" } });
+        field("Picture file", "wallpaper", s.wallpaper, "A PNG or JPEG, or empty for the theme's own scene", setField);
+        if (walls == null) findWalls();
+        const tw = 156;
+        const per = @max(1, @divTrunc(R() - X + 10, tw + 10));
+        const n = walls.?.len + 1;
+        for (0..n) |i| {
+            const k: i32 = @intCast(i);
+            const r: gfx.Rect = .{ .x = X + @mod(k, per) * (tw + 10), .y = Y + @divTrunc(k, per) * 98, .w = tw, .h = 88 };
+            const path = if (i == 0) "" else walls.?[i - 1].path;
+            acts.append(A(), .{ .set = .{ "wallpaper", path } }) catch continue;
+            if (r.y > P.h or r.y + r.h < 0) continue;
+            const hot = S.hit(r, 2, acts.items.len - 1);
+            const on = std.mem.eql(u8, path, s.wallpaper);
+            P.fill(r, if (on) lk.th.alert_shine else if (hot) lk.th.accent else lk.th.line);
+            const q = P.r(r.inset(2));
+            const px = if (i == 0) &scene_thumb else &walls.?[i - 1].px;
+            if (px.*) |im| {
+                if (im.w == q.w and im.h == q.h) {
+                    P.cv.image(q.x, q.y, q.w, q.h, im.px);
+                    continue;
+                }
+            }
+            P.fill(r.inset(2), lk.th.raised);
+            if (wanted == null) {
+                wanted = .{ .i = i, .w = q.w, .h = q.h };
+                run.after(1, thumb, 0);
+            }
+        }
+        Y += @divTrunc(@as(i32, @intCast(n)) + per - 1, per) * 98;
+        if (walls.?.len == 0) note("Put pictures in your Pictures folder and they show up here.");
+    }
+    pub fn colours() void {
+        heading("Your own colours");
+        note("Click a colour code to change it, like #5bb8f0. The first change makes a theme called \"mine\" from the one in use; the built-in ones stay as they are.");
+        inline for (std.meta.fields(theme.Theme)) |f| {
+            const v = @field(lk.th, f.name);
+            label(comptime nice(f.name));
+            if (seen(34)) {
+                P.round(.{ .x = CX, .y = Y + 3, .w = 60, .h = 28 }, 5, lk.th.line);
+                P.round(.{ .x = CX + 1, .y = Y + 4, .w = 58, .h = 26 }, 4, v);
+            }
+            box(.{ .x = CX + 72, .y = Y + 1, .w = 130, .h = 32 }, comptime conf.keyName(f.name), print("#{x:0>6}", .{v}), "", setColour);
+            Y += 38;
+        }
+    }
+    pub fn fonts() void {
+        const s = &lk.cfg.s;
+        heading("Font");
+        step("Size", "font_size", 1, "");
+        note("Font, colours and icons are separate choices. Click one to use it everywhere on the desktop.");
+        var x: i32 = X;
+        chip(&x, X, "Automatic", s.font.len == 0, .{ .set = .{ "font", "" } });
+        for (font_list) |f| chip(&x, X, f, std.mem.eql(u8, f, s.font), .{ .set = .{ "font", f } });
+        Y += 40;
+        heading("Icons");
+        x = X;
+        if (icon_list == null) icon_list = iconThemes(false);
+        chip(&x, X, "Automatic", s.icons.len == 0, .{ .set = .{ "icons", "" } });
+        for (icon_list.?) |f| chip(&x, X, f, std.mem.eql(u8, f, s.icons), .{ .set = .{ "icons", f } });
+        Y += 40;
+        heading("Mouse pointer");
+        if (cursor_list == null) cursor_list = iconThemes(true);
+        step("Size", "cursor_size", 8, "");
+        x = X;
+        chip(&x, X, "Automatic", s.cursor_theme.len == 0, .{ .set = .{ "cursor.theme", "" } });
+        for (cursor_list.?) |f| chip(&x, X, f, std.mem.eql(u8, f, s.cursor_theme), .{ .set = .{ "cursor.theme", f } });
+        Y += 40;
+        note("A new pointer shows after the next login.");
+    }
+    pub fn desktop() void {
+        const s = &lk.cfg.s;
+        heading("Desktops");
+        step("How many", "desktops", 1, "");
+        heading("On the desktop");
+        toggle("Icons", "desktop.icons", s.desktop_icons);
+        label("Widgets");
+        var x: i32 = CX;
+        for (dsk.all_widgets, [_][]const u8{ "Clock", "System", "Processor cores", "Memory", "Disk", "Network" }, 0..) |w, l, i| chip(&x, CX, l, dsk.hasWidget(w), .{ .call = .{ .f = flipWidget, .arg = i } });
+        Y += 44;
+        note("Drag icons and widgets anywhere. They stay where you put them.");
+        button(.{ .x = X, .y = Y, .w = 230, .h = 32 }, "Line everything up again", false, .{ .call = .{ .f = tidy, .arg = 0 } });
+        Y += 44;
+        heading("Windows");
+        toggle("Snap at the edges", "window.snap", s.window_snap);
+        step("Title bar height", "window_titlebar", 2, "");
+        toggle("24 hour clock", "clock.24h", s.clock_24h);
+        toggle("Remember copied text", "clipboard.history", s.clipboard_history);
+    }
+    pub fn panel() void {
+        const s = &lk.cfg.s;
+        heading("Panel");
+        choice("Where", "panel.side", @tagName(s.panel_side), &.{ .{ "Bottom", "bottom" }, .{ "Top", "top" } });
+        step("Height", "panel_size", 4, "");
+        label("On the left");
+        var x: i32 = CX;
+        for (parts_left, 0..) |w, i| chip(&x, CX, comptime_nice(w), listed(s.panel_left, w), .{ .call = .{ .f = flipLeft, .arg = i } });
+        Y += 44;
+        label("On the right");
+        x = CX;
+        for (parts_right, 0..) |w, i| chip(&x, CX, comptime_nice(w), listed(s.panel_right, w), .{ .call = .{ .f = flipRight, .arg = i } });
+        Y += 44;
+        field("Order on the left", "panel.left", s.panel_left, "", setField);
+        field("Order on the right", "panel.right", s.panel_right, "", setField);
+        field("Pinned programs", "panel.pins", s.panel_pins, "files terminal browser settings", setField);
+        note("To pin a program, right-click it in the start menu.");
+    }
+    pub fn screens() void {
+        const s = &lk.cfg.s;
+        if (room.st.screens.items.len == 0) note("The window manager did not answer.");
+        for (room.st.screens.items, 0..) |o, i| {
+            const want = screenLine(o.name);
+            heading(o.name);
+            if (screenLine(o.name).len > 0) note(print("In use: {s}", .{want}));
+            label("Scaling");
+            var x: i32 = CX;
+            for ([_]f32{ 1, 1.25, 1.5, 1.75, 2, 2.5, 3 }) |k| chip(&x, CX, print("{d}%", .{k * 100}), @abs(o.scale - k) < 0.01, .{ .set = .{ print("screen.{s}", .{o.name}), screenWith(want, "scale", print("{d}", .{k})) } });
+            Y += 40;
+            if (o.modes.len > 0) {
+                label("Resolution");
+                x = CX;
+                for (o.modes) |m| chip(&x, CX, m, std.mem.indexOf(u8, want, m) != null, .{ .set = .{ print("screen.{s}", .{o.name}), screenWith(want, "mode", m) } });
+                Y += 40;
+            }
+            label("Turned");
+            x = CX;
+            for ([_][]const u8{ "0", "90", "180", "270" }, 0..) |t, n| chip(&x, CX, t, o.turn == n, .{ .set = .{ print("screen.{s}", .{o.name}), screenWith(want, "turn", t) } });
+            Y += 40;
+            if (room.st.screens.items.len > 1) {
+                label("Place");
+                x = CX;
+                for (room.st.screens.items, 0..) |q, j| if (j != i) {
+                    chip(&x, CX, print("Right of {s}", .{q.name}), false, .{ .set = .{ print("screen.{s}", .{o.name}), screenWith(want, "at", print("{d},{d}", .{ q.x + q.w, q.y })) } });
+                    chip(&x, CX, print("Left of {s}", .{q.name}), false, .{ .set = .{ print("screen.{s}", .{o.name}), screenWith(want, "at", print("{d},{d}", .{ q.x - o.w, q.y })) } });
+                    chip(&x, CX, print("Above {s}", .{q.name}), false, .{ .set = .{ print("screen.{s}", .{o.name}), screenWith(want, "at", print("{d},{d}", .{ q.x, q.y - o.h })) } });
+                    chip(&x, CX, print("Below {s}", .{q.name}), false, .{ .set = .{ print("screen.{s}", .{o.name}), screenWith(want, "at", print("{d},{d}", .{ q.x, q.y + q.h })) } });
+                };
+                Y += 40;
+            }
+            button(.{ .x = X, .y = Y, .w = 200, .h = 32 }, "Back to automatic", false, .{ .call = .{ .f = resetScreen, .arg = i } });
+            Y += 44;
+        }
+        heading("Night light");
+        choice("When", "night.mode", @tagName(s.night_mode), &.{ .{ "Off", "off" }, .{ "On", "on" }, .{ "By the clock", "auto" } });
+        step("Warmth", "night_warmth", 200, " K");
+        field("From", "night.from", s.night_from, "20:00", setTime);
+        field("Until", "night.to", s.night_to, "07:00", setTime);
+        for (room.st.screens.items) |o| if (!o.night) note(print("{s} did not accept colour changes, so night light can't work on it.", .{o.name}));
+        heading("Saving power");
+        step("Screen off after", "screen_off", 5, " min");
+        note("0 means never.");
+    }
+    pub fn input() void {
+        const s = &lk.cfg.s;
+        heading("Keyboard");
+        field("Layout", "keyboard.layout", s.keyboard_layout, "us, de, fr, or two: us,ru", setField);
+        field("Variant", "keyboard.variant", s.keyboard_variant, "", setField);
+        field("Options", "keyboard.options", s.keyboard_options, "grp:alt_shift_toggle", setField);
+        step("Repeats a second", "keyboard_rate", 5, "");
+        step("Delay before that", "keyboard_delay", 50, " ms");
+        heading("Mouse");
+        label("Speed");
+        var x: i32 = CX;
+        for ([_]f32{ -0.8, -0.4, 0, 0.4, 0.8 }, [_][]const u8{ "Slowest", "Slow", "Normal", "Fast", "Fastest" }) |v, l| chip(&x, CX, l, @abs(s.mouse_speed - v) < 0.05, .{ .set = .{ "mouse.speed", print("{d}", .{v}) } });
+        Y += 40;
+        toggle("Reverse scrolling", "mouse.natural", s.mouse_natural);
+        heading("Touchpad");
+        toggle("Tap to click", "touchpad.tap", s.touchpad_tap);
+        toggle("Reverse scrolling", "touchpad.natural", s.touchpad_natural);
+    }
+    pub fn shortcuts() void {
+        heading("Shortcuts");
+        note("Click what a shortcut does to change it. Leave it empty to switch it off. To run any program, write: run program-name");
+        field("Add one", "+", "", "Meta+G = run gimp", addShortcut);
+        const list = allShortcuts();
+        for (list) |b| {
+            if (seen(34)) _ = P.text(.{ .x = X, .y = Y, .w = 200, .h = 32 }, b[0], lk.font(), if (b[1].len == 0) lk.th.dim else lk.th.text, .{ .bold = true });
+            box(.{ .x = CX, .y = Y + 1, .w = R() - CX, .h = 30 }, b[0], b[1], "off", setShortcut);
+            Y += 36;
+        }
+        note("Everything a shortcut can do: den-room shortcuts, in a terminal.");
+    }
+    pub fn programs() void {
+        const s = &lk.cfg.s;
+        heading("Programs the desktop opens");
+        field("File manager", "apps.files", s.apps_files, "penthouse", setField);
+        field("Terminal", "apps.terminal", s.apps_terminal, "The first one installed", setField);
+        field("Browser", "apps.browser", s.apps_browser, "The system's own choice", setField);
+        field("Lock screen", "apps.lock", s.apps_lock, "", setField);
+        toggle("Programs made for X11", "apps.xwayland", s.apps_xwayland);
+        note("Den Penthouse needs that switched on. It takes effect at the next login, and costs nothing until such a program is opened.");
+        heading("Started at login");
+        note("Nothing starts on its own. Only what you add here does.");
+        field("Add a program", "start", "", "Type a command and press Enter", addStart);
+        for (lk.cfg.start.items, 0..) |v, i| {
+            if (seen(34)) _ = P.text(.{ .x = X, .y = Y, .w = R() - X - 110, .h = 34 }, v, lk.font(), lk.th.text, .{});
+            button(.{ .x = R() - 100, .y = Y + 2, .w = 100, .h = 30 }, "Remove", false, .{ .call = .{ .f = dropStart, .arg = i } });
+            Y += 38;
+        }
+    }
+    pub fn login() void {
+        const L = @This().state;
+        heading("Login without a password");
+        note(switch (L()) {
+            .on => "On: the computer goes straight to this desktop when it starts.",
+            .off => "Off: the login screen asks who you are and for your password.",
+            .unknown => "This login screen is not one Den Penthouse Room can set up. SDDM and LightDM work.",
+        });
+        note("Anyone who switches the computer on can then use it. Your password stays, and is still needed to install programs or change the system. You can turn this back at any time.");
+        if (L() != .unknown) {
+            button(.{ .x = X, .y = Y, .w = 260, .h = 34 }, if (L() == .on) "Ask for the password again" else "Log me in without a password", L() == .off, .{ .call = .{ .f = flipLogin, .arg = @intFromBool(L() == .off) } });
+            Y += 46;
+            note("A terminal opens and asks for your password once, because this is a system setting.");
+        }
+    }
+    fn state() Login {
+        return set_login();
+    }
+    pub fn about() void {
+        heading("Den Penthouse Room " ++ @import("options").version);
+        note("A lean desktop by Wolf Tech. Open source, MIT licence. No telemetry, no indexer, nothing started behind your back.");
+        for ([_][2][]const u8{ .{ "System", main.osName() }, .{ "Kernel", main.kernel() }, .{ "Shell restarts", print("{d}", .{room.st.restarts}) }, .{ "Settings folder", conf.path(A(), "") } }) |r| {
+            label(r[0]);
+            if (seen(34)) _ = P.text(.{ .x = CX, .y = Y, .w = R() - CX, .h = 34 }, r[1], lk.font(), lk.th.dim, .{});
+            Y += 32;
+        }
+        Y += 10;
+        button(.{ .x = X, .y = Y, .w = 230, .h = 32 }, "Open the settings folder", false, .{ .call = .{ .f = openFolder, .arg = 0 } });
+        button(.{ .x = X + 240, .y = Y, .w = 230, .h = 32 }, "Restart the shell", false, .{ .call = .{ .f = restartShell, .arg = 0 } });
+        Y += 44;
+        note("If a setting ever goes wrong, Ctrl+Alt+Backspace restarts the shell without closing any window. Lines that make no sense are skipped and named here:");
+        for (room.st.problems.items) |t| note(t);
+        if (room.st.problems.items.len == 0) note("No mistakes found.");
+    }
+};
+// The page functions share names with these.
+const lk = look;
+const dsk = desk;
+fn set_login() Login {
+    return login;
+}
+
+fn nice(comptime f: []const u8) []const u8 {
+    comptime {
+        var o: [f.len]u8 = f[0..f.len].*;
+        for (&o) |*ch| if (ch.* == '_') {
+            ch.* = ' ';
+        };
+        o[0] = std.ascii.toUpper(o[0]);
+        const d = o;
+        return &d;
+    }
+}
+fn comptime_nice(w: []const u8) []const u8 {
+    const o = A().dupe(u8, w) catch return w;
+    o[0] = std.ascii.toUpper(o[0]);
+    return o;
+}
+const parts_left = [_][]const u8{ "menu", "desktops", "pins", "windows" };
+const parts_right = [_][]const u8{ "cpu", "memory", "speed", "tray", "sound", "network", "battery", "clipboard", "bell", "clock" };
+fn listed(list: []const u8, w: []const u8) bool {
+    var it = std.mem.tokenizeScalar(u8, list, ' ');
+    while (it.next()) |x| if (std.mem.eql(u8, x, w)) return true;
+    return false;
+}
+fn flip(k: []const u8, cur: []const u8, parts: []const []const u8, i: usize) void {
+    var o: std.ArrayList(u8) = .empty;
+    if (listed(cur, parts[i])) {
+        var it = std.mem.tokenizeScalar(u8, cur, ' ');
+        while (it.next()) |x| if (!std.mem.eql(u8, x, parts[i])) o.print(A(), "{s}{s}", .{ if (o.items.len > 0) " " else "", x }) catch {};
+    } else {
+        // In front of the first one that usually comes after it.
+        var done = false;
+        var it = std.mem.tokenizeScalar(u8, cur, ' ');
+        while (it.next()) |x| {
+            for (parts[i + 1 ..]) |n| if (!done and std.mem.eql(u8, n, x)) {
+                done = true;
+                o.print(A(), "{s}{s}", .{ if (o.items.len > 0) " " else "", parts[i] }) catch {};
+            };
+            o.print(A(), "{s}{s}", .{ if (o.items.len > 0) " " else "", x }) catch {};
+        }
+        if (!done) o.print(A(), "{s}{s}", .{ if (o.items.len > 0) " " else "", parts[i] }) catch {};
+    }
+    main.save(k, o.items);
+}
+fn flipLeft(i: usize) void {
+    flip("panel.left", look.cfg.s.panel_left, &parts_left, i);
+}
+fn flipRight(i: usize) void {
+    flip("panel.right", look.cfg.s.panel_right, &parts_right, i);
+}
+fn flipWidget(i: usize) void {
+    desk.toggleWidget(desk.all_widgets[i]);
+}
+fn tidy(_: usize) void {
+    conf.write("layout.conf", "") catch {};
+    room.send("do restart-shell", .{});
+}
+fn restartShell(_: usize) void {
+    room.send("do restart-shell", .{});
+}
+fn openFolder(_: usize) void {
+    const p = conf.path(gpa, "");
+    defer gpa.free(p);
+    desk.openDir(p);
+}
+fn setTime(k: []const u8, v: []const u8) void {
+    if (conf.clock(v) == null) return say("\"{s}\" is not a time like 20:30", .{v});
+    said = "";
+    main.save(k, v);
+}
+
+// Colours
+
+fn userThemes() []const []const u8 {
+    var o: std.ArrayList([]const u8) = .empty;
+    const p = conf.path(A(), "themes");
+    var d = std.fs.cwd().openDir(p, .{ .iterate = true }) catch return o.items;
+    defer d.close();
+    var it = d.iterate();
+    while (it.next() catch null) |e| if (std.mem.endsWith(u8, e.name, ".theme")) o.append(A(), A().dupe(u8, e.name[0 .. e.name.len - 6]) catch continue) catch {};
+    return o.items;
+}
+fn setColour(k: []const u8, v: []const u8) void {
+    var cur: std.ArrayList(u8) = .empty;
+    defer cur.deinit(gpa);
+    if (std.mem.eql(u8, look.cfg.s.theme, "mine")) {
+        const t = conf.read(gpa, "themes/mine.theme") orelse return;
+        defer gpa.free(t);
+        cur.appendSlice(gpa, t) catch {};
+    } else inline for (std.meta.fields(theme.Theme)) |f| cur.print(gpa, "{s} = #{x:0>6}\n", .{ comptime conf.keyName(f.name), @field(look.th, f.name) }) catch {};
+    if (theme.color(v) == null) return say("\"{s}\" is not a colour like #5bb8f0", .{v});
+    const new = conf.edited(gpa, cur.items, k, v) catch return;
+    defer gpa.free(new);
+    var why: std.ArrayList(u8) = .empty;
+    defer why.deinit(gpa);
+    if (theme.parse(new, &why) == null) return say("Not changed: {s}", .{why.items});
+    said = "";
+    conf.write("themes/mine.theme", new) catch return;
+    if (!std.mem.eql(u8, look.cfg.s.theme, "mine")) main.save("theme", "mine");
+}
+
+// Fonts, icons, wallpapers
+
+var keepers: std.heap.ArenaAllocator = .init(gpa);
+var font_list: []const []const u8 = &.{};
+var icon_list: ?[]const []const u8 = null;
+var cursor_list: ?[]const []const u8 = null;
+fn onFonts(t: []const u8, _: usize) void {
+    var o: std.ArrayList([]const u8) = .empty;
+    var it = std.mem.splitScalar(u8, t, '\n');
+    while (it.next()) |l| if (l.len > 0 and l[0] != '.' and o.items.len < 300) o.append(keepers.allocator(), keepers.allocator().dupe(u8, l) catch continue) catch {};
+    font_list = o.items;
+    redraw();
+}
+fn iconThemes(cursors: bool) []const []const u8 {
+    const a = keepers.allocator();
+    var o: std.ArrayList([]const u8) = .empty;
+    const home = std.posix.getenv("HOME") orelse "/";
+    for ([_][]const u8{ std.fs.path.join(a, &.{ home, ".local/share/icons" }) catch "", std.fs.path.join(a, &.{ home, ".icons" }) catch "", "/usr/share/icons" }) |r| {
+        var d = std.fs.cwd().openDir(r, .{ .iterate = true }) catch continue;
+        defer d.close();
+        var it = d.iterate();
+        while (it.next() catch null) |e| {
+            var sub = d.openDir(e.name, .{}) catch continue;
+            defer sub.close();
+            const cur = if (sub.access("cursors", .{})) |_| true else |_| false;
+            if (cursors != cur and cursors) continue;
+            if (!cursors) {
+                var any = false;
+                for ([_][]const u8{ "apps", "scalable", "48x48", "32x32", "places", "16x16" }) |n| any = any or if (sub.access(n, .{})) |_| true else |_| false;
+                if (!any or std.mem.eql(u8, e.name, "hicolor")) continue;
+            }
+            o.append(a, a.dupe(u8, e.name) catch continue) catch {};
+        }
+    }
+    std.mem.sort([]const u8, o.items, {}, struct {
+        fn lt(_: void, x: []const u8, y: []const u8) bool {
+            return std.ascii.lessThanIgnoreCase(x, y);
+        }
+    }.lt);
+    return o.items;
+}
+const Pic = struct { w: i32, h: i32, px: []u32 };
+const Wall = struct { path: []const u8, px: ?Pic = null };
+var walls: ?[]Wall = null;
+var scene_thumb: ?Pic = null;
+var wanted: ?struct { i: usize, w: i32, h: i32 } = null;
+fn findWalls() void {
+    const a = keepers.allocator();
+    var o: std.ArrayList(Wall) = .empty;
+    const home = std.posix.getenv("HOME") orelse "/";
+    const dirs = [_][]const u8{ desk.userDir("PICTURES"), std.fs.path.join(a, &.{ home, ".local/share/wallpapers" }) catch "", "/usr/share/backgrounds", "/usr/share/wallpapers" };
+    for (dirs) |d| pictures(a, &o, d, 4);
+    walls = o.items;
+}
+fn pictures(a: std.mem.Allocator, o: *std.ArrayList(Wall), dir: []const u8, depth: u8) void {
+    var d = std.fs.cwd().openDir(dir, .{ .iterate = true }) catch return;
+    defer d.close();
+    var it = d.iterate();
+    // Plasma keeps one picture in many sizes; one of each is enough.
+    const one = std.mem.endsWith(u8, dir, "contents/images");
+    while (it.next() catch null) |e| {
+        if (o.items.len >= 80) return;
+        if (e.name[0] == '.' or std.mem.eql(u8, e.name, "Screenshots") or std.mem.eql(u8, e.name, "images_dark")) continue;
+        const p = std.fs.path.join(a, &.{ dir, e.name }) catch return;
+        if (e.kind == .directory) {
+            if (depth > 0) pictures(a, o, p, depth - 1);
+            continue;
+        }
+        const x = std.fs.path.extension(e.name);
+        const ok = for ([_][]const u8{ ".jpg", ".jpeg", ".png" }) |w| {
+            if (std.ascii.eqlIgnoreCase(x, w)) break true;
+        } else false;
+        if (!ok or std.mem.startsWith(u8, e.name, "screenshot.")) continue;
+        o.append(a, .{ .path = p }) catch return;
+        if (one) return;
+    }
+}
+fn thumb(_: usize) void {
+    const q = wanted orelse return;
+    wanted = null;
+    const px = keepers.allocator().alloc(u32, @intCast(q.w * q.h)) catch return;
+    @memset(px, look.th.raised);
+    var cv = gfx.Canvas.init(px, q.w, q.h);
+    if (q.i == 0) look.scene(&cv) else _ = desk.wallpaper(&cv, walls.?[q.i - 1].path, .fill);
+    for (px) |*p| p.* |= 0xff000000;
+    const slot = if (q.i == 0) &scene_thumb else &walls.?[q.i - 1].px;
+    slot.* = .{ .w = q.w, .h = q.h, .px = px };
+    redraw();
+}
+
+// Screens
+
+fn screenLine(name: []const u8) []const u8 {
+    for (look.cfg.screens.items) |l| if (std.mem.eql(u8, l[0], name)) return l[1];
+    return "";
+}
+/// The line with one part changed.
+fn screenWith(old: []const u8, k: []const u8, v: []const u8) []const u8 {
+    var o: std.ArrayList(u8) = .empty;
+    var it = std.mem.tokenizeAny(u8, old, " \t");
+    while (it.next()) |t| {
+        const pair = for ([_][]const u8{ "scale", "mode", "at", "turn" }) |w| {
+            if (std.mem.eql(u8, t, w)) break true;
+        } else false;
+        const val = if (pair) it.next() orelse "" else "";
+        if (std.mem.eql(u8, t, k)) continue;
+        o.print(A(), "{s}{s}{s} ", .{ t, if (pair) " " else "", val }) catch {};
+    }
+    o.print(A(), "{s} {s}", .{ k, v }) catch {};
+    return o.items;
+}
+fn resetScreen(i: usize) void {
+    if (i >= room.st.screens.items.len) return;
+    var b: [100]u8 = undefined;
+    conf.set("room.conf", std.fmt.bufPrint(&b, "screen.{s}", .{room.st.screens.items[i].name}) catch return, null) catch {};
+}
+
+// Shortcuts
+
+const defaults = @embedFile("shortcuts");
+fn same(a: []const u8, b: []const u8) bool {
+    return std.ascii.eqlIgnoreCase(a, b);
+}
+fn allShortcuts() []const [2][]const u8 {
+    var o: std.ArrayList([2][]const u8) = .empty;
+    for ([_][]const u8{ conf.read(A(), "shortcuts.conf") orelse "", defaults }, 0..) |t, n| {
+        var it = std.mem.splitScalar(u8, t, '\n');
+        outer: while (it.next()) |raw| {
+            const l = conf.split(raw) orelse continue;
+            if (n == 1) for (o.items) |x| if (same(x[0], l.key)) continue :outer;
+            o.append(A(), .{ l.key, l.value }) catch {};
+        }
+    }
+    return o.items;
+}
+fn setShortcut(k: []const u8, v: []const u8) void {
+    var it = std.mem.splitScalar(u8, defaults, '\n');
+    const plain = while (it.next()) |raw| {
+        const l = conf.split(raw) orelse continue;
+        if (same(l.key, k)) break l.value;
+    } else null;
+    // Back to the built-in one: no line of our own is needed.
+    const usual = plain != null and std.mem.eql(u8, plain.?, v);
+    conf.set("shortcuts.conf", k, if (usual or (plain == null and v.len == 0)) null else v) catch return say("Not saved", .{});
+    said = "";
+}
+fn addShortcut(_: []const u8, v: []const u8) void {
+    if (v.len == 0) return;
+    const l = conf.split(v) orelse return;
+    if (l.value.len == 0) return say("Write the keys, then = and what they do, like: Meta+G = run gimp", .{});
+    setShortcut(l.key, l.value);
+}
+
+// Programs started at login
+
+fn addStart(_: []const u8, v: []const u8) void {
+    if (v.len == 0) return;
+    const old = conf.read(gpa, "room.conf") orelse gpa.dupe(u8, "") catch return;
+    defer gpa.free(old);
+    const new = std.fmt.allocPrint(gpa, "{s}{s}start = {s}\n", .{ old, if (old.len > 0 and old[old.len - 1] != '\n') "\n" else "", v }) catch return;
+    defer gpa.free(new);
+    conf.write("room.conf", new) catch {};
+}
+fn dropStart(i: usize) void {
+    const old = conf.read(gpa, "room.conf") orelse return;
+    defer gpa.free(old);
+    var o: std.ArrayList(u8) = .empty;
+    defer o.deinit(gpa);
+    var n: usize = 0;
+    var it = std.mem.splitScalar(u8, std.mem.trimRight(u8, old, "\n"), '\n');
+    while (it.next()) |raw| {
+        if (conf.split(raw)) |l| if (std.mem.eql(u8, l.key, "start") and l.value.len > 0) {
+            defer n += 1;
+            if (n == i) continue;
+        };
+        o.print(gpa, "{s}\n", .{raw}) catch {};
+    }
+    conf.write("room.conf", o.items) catch {};
+}
+
+// Login without a password
+
+const Login = enum { on, off, unknown };
+var login: Login = .unknown;
+fn loginState() Login {
+    for ([_][]const u8{ "/etc/sddm.conf.d/zz-den-room-login.conf", "/etc/lightdm/lightdm.conf.d/zz-den-room-login.conf" }) |p| if (std.fs.cwd().access(p, .{})) |_| return .on else |_| {};
+    for ([_][]const u8{ "/usr/bin/sddm", "/usr/sbin/lightdm" }) |p| if (std.fs.cwd().access(p, .{})) |_| return .off else |_| {};
+    return .unknown;
+}
+fn flipLogin(on: usize) void {
+    var b: [500]u8 = undefined;
+    const t = look.cfg.s.apps_terminal;
+    // `do run` goes through the window manager, which knows the terminals.
+    const cmd = std.fmt.bufPrint(&b, "for t in {s} konsole foot kitty alacritty xterm x-terminal-emulator; do command -v $t >/dev/null && exec $t -e den-room-login {s}; done", .{ if (std.mem.indexOfScalar(u8, t, ' ') == null) t else "", if (on == 1) "on" else "off" }) catch return;
+    run.spawn(cmd);
+    say("Answer in the terminal that opened, then come back to this page.", .{});
+}
+test "one part of a screen line changes, the rest stays" {
+    try std.testing.expectEqualStrings("vrr mode 1920x1080@60 scale 2", screenWith("scale 1.5 vrr mode 1920x1080@60", "scale", "2"));
+}

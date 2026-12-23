@@ -30,6 +30,8 @@ var dir_arena: std.heap.ArenaAllocator = .init(gpa);
 /// The user's DESKTOP, PICTURES, DOWNLOAD, DOCUMENTS, MUSIC or VIDEOS folder.
 pub fn userDir(comptime name: []const u8) []const u8 {
     const S = struct {
+        // Names the folder, or every call would share one answer.
+        const which = name;
         var got: []const u8 = "";
     };
     if (S.got.len == 0) S.got = findDir(dir_arena.allocator(), name);
@@ -632,8 +634,8 @@ fn drawThing(s: *Surf, p: *Paint) void {
                 const x: i32 = 18 + @as(i32, @intFromFloat(@as(f32, @floatFromInt(@mod(k, per))) * step));
                 const x2: i32 = 18 + @as(i32, @intFromFloat(@as(f32, @floatFromInt(@mod(k, per) + 1)) * step));
                 const y = 42 + @divTrunc(k, per) * (ch + 12);
-                look.column(p, .{ .x = x, .y = y, .w = @max(2, @min(26, x2 - x - 4)), .h = ch }, sys.core[i], look.level(sys.core[i]));
-                if (per <= 16 and lines == 1) _ = p.text(.{ .x = x - 4, .y = y + ch + 1, .w = @min(34, x2 - x + 4), .h = 18 }, std.fmt.bufPrint(&b, "{d}", .{i + 1}) catch "", 10, th.dim, .{ .center = true });
+                look.column(p, .{ .x = x, .y = y, .w = @max(2, @min(54, x2 - x - @as(i32, if (n > 8) 4 else 8))), .h = ch }, sys.core[i], look.level(sys.core[i]));
+                if (per <= 16 and lines == 1) _ = p.text(.{ .x = x, .y = y + ch + 1, .w = @min(54, x2 - x - @as(i32, if (n > 8) 4 else 8)), .h = 18 }, std.fmt.bufPrint(&b, "{d}", .{i + 1}) catch "", 10, th.dim, .{ .center = true });
             }
         },
         .memory => {

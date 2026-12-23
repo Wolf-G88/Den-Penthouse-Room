@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Room Settings
+GenericName=Desktop settings
+Comment=Change how Den Penthouse Room looks and works
+Exec=den-room-shell settings
+Icon=preferences-desktop
+Categories=Settings;DesktopSettings;
+Keywords=theme;wallpaper;panel;shortcut;screen;font;
+StartupWMClass=den-room-settings
+OnlyShowIn=DenRoom;

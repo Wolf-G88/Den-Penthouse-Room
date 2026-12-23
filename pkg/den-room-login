@@ -1,0 +1,41 @@
+#!/bin/sh
+# Login without a password, switched on or off by the person using it:
+#   den-room-login on | off
+# Only adds or removes one small file of its own.
+set -e
+me=${DEN_ROOM_USER:-$(id -un)}
+case "$1" in on|off) ;; *) sed -n '2,4s/^# \{0,1\}//p' "$0"; exit 1;; esac
+if [ "$(id -u)" != 0 ]; then
+    echo "Den Penthouse Room: login without a password, $1."
+    echo "This is a system setting, so your password is needed once."
+    if command -v sudo >/dev/null && id -nG | grep -qwE 'sudo|wheel|admin'; then
+        sudo env DEN_ROOM_USER="$me" "$0" "$1" || true
+    else
+        echo "Use the administrator (root) password."
+        su -c "DEN_ROOM_USER='$me' '$0' '$1'" || true
+    fi
+    printf 'Press Enter to close. '; read -r _ || true
+    exit 0
+fi
+id "$me" >/dev/null 2>&1 && [ "$me" != root ] || { echo "There is no such person: $me"; exit 1; }
+sddm=/etc/sddm.conf.d/zz-den-room-login.conf
+light=/etc/lightdm/lightdm.conf.d/zz-den-room-login.conf
+if [ "$1" = off ]; then
+    rm -f "$sddm" "$light"
+    echo "Done. The login screen asks for the password again."
+    exit 0
+fi
+done=
+if [ -x /usr/bin/sddm ]; then
+    mkdir -p /etc/sddm.conf.d
+    printf '# Written by den-room-login. "den-room-login off" removes it.\n[Autologin]\nUser=%s\nSession=denroom\n' "$me" > "$sddm"
+    done=1
+    if grep -qs '^User=..*' /etc/sddm.conf; then echo "Note: /etc/sddm.conf names a person too, and that file wins."; fi
+fi
+if [ -x /usr/sbin/lightdm ]; then
+    mkdir -p "${light%/*}"
+    printf '# Written by den-room-login. "den-room-login off" removes it.\n[Seat:*]\nautologin-user=%s\nautologin-session=denroom\n' "$me" > "$light"
+    done=1
+fi
+[ -n "$done" ] || { echo "Only SDDM and LightDM login screens can be set up here."; exit 1; }
+echo "Done. From the next start on, $me goes straight to Den Penthouse Room."

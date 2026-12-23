@@ -35,7 +35,11 @@ pub fn init() void {
     again = c.wl_event_loop_add_timer(S.loop, retry, null).?;
 }
 pub fn ask() void {
-    if (!S.locked) S.spawn(S.cfg.s.apps_lock);
+    if (S.locked) return;
+    const cmd = S.cfg.s.apps_lock;
+    const first = cmd[0 .. std.mem.indexOfScalar(u8, cmd, ' ') orelse cmd.len];
+    var b: [600]u8 = undefined;
+    S.spawn(std.fmt.bufPrint(&b, "command -v {s} >/dev/null && exec {s}; exec notify-send 'The screen was not locked' 'No lock program is installed. Install swaylock.'", .{ first, cmd }) catch return);
 }
 fn retry(_: ?*anyopaque) callconv(.c) c_int {
     if (S.locked and cur == null) {

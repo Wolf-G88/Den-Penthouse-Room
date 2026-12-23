@@ -1,0 +1,45 @@
+#!/bin/sh
+# Starts Den Penthouse Room from the login screen and keeps it running.
+# If the window manager itself fails it is started again, then in safe mode
+# (built-in settings, no graphics card), and if nothing helps you are back at
+# the login screen, where any other desktop can still be chosen.
+if [ -z "$DBUS_SESSION_BUS_ADDRESS" ] && [ ! -S "$XDG_RUNTIME_DIR/bus" ]; then
+    exec dbus-run-session -- "$0" "$@"
+fi
+export XDG_CURRENT_DESKTOP=DenRoom XDG_SESSION_DESKTOP=denroom XDG_SESSION_TYPE=wayland
+export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}" MOZ_ENABLE_WAYLAND=1
+export _JAVA_AWT_WM_NONREPARENTING=1
+unset DISPLAY WAYLAND_DISPLAY
+# Where Plasma's own look for its programs is installed, keep it: they have
+# no icons without it. This starts nothing.
+for f in /usr/lib/*/qt*/plugins/platformthemes/KDEPlasmaPlatformTheme*.so; do
+    [ -e "$f" ] && export QT_QPA_PLATFORMTHEME="${QT_QPA_PLATFORMTHEME:-kde}"
+done
+
+dir=${XDG_STATE_HOME:-$HOME/.local/state}/den-room
+mkdir -p "$dir" 2>/dev/null && log=$dir/log || log=/dev/null
+[ ! -f "$log" ] || mv -f "$log" "$log.old"
+cd "$HOME" 2>/dev/null || cd /
+
+fails=0
+safe=
+while :; do
+    began=$(date +%s)
+    echo "$(date): starting $safe" >>"$log"
+    den-room $safe >>"$log" 2>&1
+    code=$?
+    echo "$(date): ended with $code" >>"$log"
+    # A normal end is logging out.
+    [ $code -ne 0 ] || break
+    [ $(($(date +%s) - began)) -lt 60 ] || fails=0
+    fails=$((fails + 1))
+    [ $fails -lt 2 ] || safe=--safe
+    [ $fails -lt 5 ] || break
+    sleep 0.3
+done
+if command -v systemctl >/dev/null; then
+    systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE DEN_ROOM_SOCKET 2>/dev/null
+    # These hold on to the screen that just went away.
+    systemctl --user stop xdg-desktop-portal.service xdg-desktop-portal-gtk.service xdg-desktop-portal-wlr.service 2>/dev/null
+fi
+exit 0

@@ -548,7 +548,8 @@ fn now() u32 {
 }
 /// The scene changed under a resting mouse.
 pub fn refreshPointer() void {
-    if (drag == .none) pointAt(now());
+    if (drag != .none) return;
+    pointAt(now());
 }
 fn pointAt(time: u32) void {
     if (overview.active()) {
@@ -558,17 +559,18 @@ fn pointAt(time: u32) void {
         setShape("default");
         return;
     }
+    // While a program holds a button (selecting text, dragging a
+    // widget), it keeps the mouse. Dragging files between programs is different.
+    if (S.seat.pointer_state.button_count > 0 and S.seat.drag == null) {
+        if (S.seat.pointer_state.focused_surface) |s| if (surfaceSpot(s)) |p| c.wlr_seat_pointer_notify_motion(S.seat, time, S.cursor.x - p[0], S.cursor.y - p[1]);
+        return;
+    }
     const h = at(S.cursor.x, S.cursor.y);
     if (h.surface) |s| {
         setHover(null, .none);
         shape = "";
         c.wlr_seat_pointer_notify_enter(S.seat, s, h.x, h.y);
         c.wlr_seat_pointer_notify_motion(S.seat, time, h.x, h.y);
-        return;
-    }
-    // While a program holds a button (selecting text), it keeps the mouse.
-    if (S.seat.pointer_state.button_count > 0) {
-        if (S.seat.pointer_state.focused_surface) |s| if (surfaceSpot(s)) |p| c.wlr_seat_pointer_notify_motion(S.seat, time, S.cursor.x - p[0], S.cursor.y - p[1]);
         return;
     }
     c.wlr_seat_pointer_notify_clear_focus(S.seat);
@@ -588,7 +590,14 @@ fn pointAt(time: u32) void {
     setShape("default");
 }
 var press_spot: [2]f64 = .{ 0, 0 };
-fn surfaceSpot(_: *c.wlr_surface) ?[2]f64 {
+fn surfaceSpot(s: *c.wlr_surface) ?[2]f64 {
+    // Icons and widgets move under the mouse while they are dragged.
+    for (S.layers.items) |y| if (y.ls.surface == s) {
+        var x: c_int = 0;
+        var z: c_int = 0;
+        _ = c.wlr_scene_node_coords(&y.scene.tree.*.node, &x, &z);
+        return .{ @floatFromInt(x), @floatFromInt(z) };
+    };
     return press_spot;
 }
 

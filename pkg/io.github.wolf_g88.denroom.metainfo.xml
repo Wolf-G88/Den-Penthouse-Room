@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.wolf_g88.denroom</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Den Penthouse Room</name>
+  <summary>A lean desktop that only runs what you choose</summary>
+  <developer id="io.github.wolf_g88">
+    <name>Wolf Tech</name>
+  </developer>
+  <description>
+    <p>Den Penthouse Room is a complete desktop in two small programs. After installing it, choose "Den Penthouse Room" on the login screen. Your present desktop stays installed.</p>
+    <ul>
+      <li>Six virtual desktops with an overview wall, snapping and Alt+Tab</li>
+      <li>Panel, start menu, tray, notifications, clipboard history and screenshots</li>
+      <li>Widgets with a bar for every processor core, memory, disk and network speed</li>
+      <li>Sound, network, Bluetooth, night light, scaling and several screens</li>
+      <li>Themes, fonts, icons and shortcuts of your own, in plain text files</li>
+      <li>The shell can restart without closing a single window</li>
+      <li>No indexer, no telemetry, nothing started without your say</li>
+    </ul>
+  </description>
+  <url type="homepage">https://github.com/Wolf-G88/Den-Penthouse-Room</url>
+  <url type="bugtracker">https://github.com/Wolf-G88/Den-Penthouse-Room/issues</url>
+  <url type="vcs-browser">https://github.com/Wolf-G88/Den-Penthouse-Room</url>
+  <launchable type="desktop-id">den-room-settings.desktop</launchable>
+  <icon type="stock">preferences-desktop</icon>
+  <categories>
+    <category>System</category>
+  </categories>
+  <provides>
+    <binary>den-room</binary>
+    <binary>den-room-shell</binary>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-22">
+      <description>
+        <p>First version.</p>
+      </description>
+    </release>
+  </releases>
+</component>
