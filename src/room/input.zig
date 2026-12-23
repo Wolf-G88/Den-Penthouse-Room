@@ -5,6 +5,7 @@ const c = C.c;
 const hook = C.hook;
 const S = @import("server.zig");
 const view = @import("view.zig");
+const ipc = @import("ipc.zig");
 const View = view.View;
 const Layer = @import("layer.zig").Layer;
 const output = @import("output.zig");
@@ -345,6 +346,7 @@ pub fn viewGone(v: *View) void {
         hideHint();
     }
     if (hover == v) hover = null;
+    if (aside == v) aside = null;
     if (last_press.view == v) last_press.view = null;
     overview.forget(v);
 }
@@ -429,7 +431,7 @@ fn dragTo() void {
             if (v.place != .free) {
                 // Pulled off its place: back to its own size, under the mouse.
                 const part = (grab_x - @as(f64, @floatFromInt(v.box.x))) / @as(f64, @floatFromInt(@max(1, v.box.width)));
-                var b = v.saved;
+                var b = v.smaller(v.saved);
                 b.x = @intFromFloat(grab_x - part * @as(f64, @floatFromInt(b.width)));
                 b.y = v.box.y;
                 v.saved = b;
@@ -583,6 +585,25 @@ pub fn refreshPointer() void {
     if (drag != .none) return;
     pointAt(now());
 }
+/// Something is dragged over the panel or a list of it: the shell brings up
+/// the window whose button the mouse rests on, so it can be dropped there.
+var carried: struct { over: ?*Layer = null, x: f64 = 0, y: f64 = 0 } = .{};
+fn carry(h: Hit) void {
+    const y: ?*Layer = if (h.owner) |o| (if (o.* == .layer) o.layer else null) else null;
+    if (y == null and carried.over == null) return;
+    if (y == carried.over and @abs(h.x - carried.x) < 3 and @abs(h.y - carried.y) < 3) return;
+    carried = .{ .over = y, .x = h.x, .y = h.y };
+    var b: [160]u8 = undefined;
+    ipc.tell(if (y) |l| std.fmt.bufPrint(&b, "do carry {s} {d:.0} {d:.0}", .{ C.str(l.ls.namespace), h.x, h.y }) catch return else "do carry");
+}
+pub fn layerFreed(y: *Layer) void {
+    if (carried.over == y) carried.over = null;
+}
+fn carryEnd() void {
+    if (carried.over == null) return;
+    carried = .{};
+    ipc.tell("do carry");
+}
 fn pointAt(time: u32) void {
     if (overview.active()) {
         overview.pointer(S.cursor.x, S.cursor.y);
@@ -594,11 +615,14 @@ fn pointAt(time: u32) void {
     // While a program holds a button (selecting text, dragging a
     // widget), it keeps the mouse. Dragging files between programs is different.
     if (S.seat.pointer_state.button_count > 0 and S.seat.drag == null) {
-        if (S.seat.pointer_state.focused_surface) |s| if (surfaceSpot(s)) |p| c.wlr_seat_pointer_notify_motion(S.seat, time, S.cursor.x - p[0], S.cursor.y - p[1]);
-        if (wlr_xwayland_x11_drag_active()) x11Drag(time);
+        const carrying = wlr_xwayland_x11_drag_active();
+        const off = if (carrying) stepAside() else 0;
+        if (S.seat.pointer_state.focused_surface) |s| if (surfaceSpot(s)) |p| c.wlr_seat_pointer_notify_motion(S.seat, time, S.cursor.x - p[0] - off, S.cursor.y - p[1]);
+        if (carrying) x11Drag(time);
         return;
     }
     const h = at(S.cursor.x, S.cursor.y);
+    if (S.seat.drag != null) carry(h);
     if (h.surface) |s| {
         setHover(null, .none);
         shape = "";
@@ -629,10 +653,40 @@ extern fn wlr_xwayland_x11_drag_release() void;
 /// An X11 program drags something: tell what lies under the mouse.
 fn x11Drag(time: u32) void {
     const h = at(S.cursor.x, S.cursor.y);
+    carry(h);
     const x11 = if (h.surface) |s| c.wlr_xwayland_surface_try_from_wlr_surface(s) != null else false;
     // The panel and the desktop take nothing.
     const takes = if (h.owner) |o| o.* == .view and !x11 else false;
     wlr_xwayland_x11_drag_motion(if (takes) h.surface else null, x11, h.x, h.y, time);
+}
+/// Some X11 programs, Den Penthouse among them, take the mouse to be over
+/// their own window whenever it is inside its bounds, even where another
+/// window lies on top. While it is on such a spot, the program is told that its
+/// window is far to the side; on the screen nothing moves. Returns how far.
+var aside: ?*View = null;
+fn stepAside() f64 {
+    const far = 16000;
+    const sf = S.seat.pointer_state.focused_surface orelse return 0;
+    const v = for (S.views.items) |v| {
+        if (v.kind == .x11 and v.surface() == @as(?*c.wlr_surface, @ptrCast(sf))) break v;
+    } else return 0;
+    const x: i32 = @intFromFloat(S.cursor.x);
+    const y: i32 = @intFromFloat(S.cursor.y);
+    const b = v.box;
+    const inside = x >= b.x and y >= b.y and x < b.x + b.width and y < b.y + b.height;
+    const own = if (at(S.cursor.x, S.cursor.y).owner) |o| o.* == .view and o.view == v else false;
+    if (!inside or own) {
+        stepBack();
+        return 0;
+    }
+    aside = v;
+    if (v.kind.x11.x < b.x + far) c.wlr_xwayland_surface_configure(v.kind.x11, @intCast(b.x + far), @intCast(b.y), @intCast(b.width), @intCast(b.height));
+    return far;
+}
+fn stepBack() void {
+    const v = aside orelse return;
+    aside = null;
+    v.setBox(v.box);
 }
 var press_spot: [2]f64 = .{ 0, 0 };
 fn surfaceSpot(s: *c.wlr_surface) ?[2]f64 {
@@ -683,6 +737,8 @@ fn onButton(_: *@TypeOf(links), d: ?*anyopaque) void {
         _ = c.wlr_seat_pointer_notify_button(S.seat, e.time_msec, e.button, e.state);
         if (S.seat.pointer_state.button_count == 0) {
             wlr_xwayland_x11_drag_release();
+            stepBack();
+            carryEnd();
             pointAt(e.time_msec);
         }
         return;
@@ -718,11 +774,12 @@ fn barPress(v: *View, e: *c.wlr_pointer_button_event, h: Hit) void {
     if (e.button == c.BTN_MIDDLE) return v.setMinimized(true);
     if (e.button == c.BTN_RIGHT) {
         var b: [40]u8 = undefined;
-        return @import("ipc.zig").tell(std.fmt.bufPrint(&b, "do window-menu {d}", .{v.id}) catch return);
+        return ipc.tell(std.fmt.bufPrint(&b, "do window-menu {d}", .{v.id}) catch return);
     }
     if (e.button != c.BTN_LEFT) return;
     switch (v.buttonAt(h.x, h.y)) {
         .minimize => return v.setMinimized(true),
+        .maximize => return v.toggleMax(),
         .close => return v.close(),
         .none => {},
     }
@@ -748,7 +805,7 @@ fn onAxis(_: *@TypeOf(links), d: ?*anyopaque) void {
             if (wheel * e.delta < 0) wheel = 0;
             wheel += e.delta;
             if (@abs(wheel) < 15) return;
-            @import("ipc.zig").tell(if (wheel < 0) "do icon-size up" else "do icon-size down");
+            ipc.tell(if (wheel < 0) "do icon-size up" else "do icon-size down");
             wheel = 0;
             return;
         };
@@ -797,6 +854,7 @@ fn onDrag(_: *@TypeOf(links), d: ?*anyopaque) void {
 }
 fn onDragEnd(_: *@TypeOf(links), _: ?*anyopaque) void {
     C.unhook(&links.drag_end);
+    carryEnd();
     drag_icon = null;
     if (S.focused) |f| if (kb_layer == null) {
         c.wlr_seat_keyboard_notify_clear_focus(S.seat);

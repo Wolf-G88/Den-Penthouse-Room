@@ -222,7 +222,7 @@ pub const Surf = struct {
         const h = s.hot orelse return false;
         return h.id == id and h.arg == arg;
     }
-    fn at(s: *Surf, x: f32, y: f32) ?Hit {
+    pub fn at(s: *Surf, x: f32, y: f32) ?Hit {
         var i = s.hits.items.len;
         while (i > 0) {
             i -= 1;

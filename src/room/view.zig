@@ -15,7 +15,7 @@ const gpa = S.gpa;
 const Box = S.Box;
 
 pub const Place = enum { free, max, left, right, top_left, top_right, bottom_left, bottom_right };
-pub const Button = enum { none, minimize, close };
+pub const Button = enum { none, minimize, maximize, close };
 
 /// How far outside a window its edge can be grabbed.
 const grab = 7;
@@ -243,9 +243,35 @@ pub const View = struct {
         if (v.place == .free) v.saved = v.box;
         v.place = p;
         v.tellState();
-        if (p == .free) v.setBox(v.saved) else v.applyPlace();
+        if (p == .free) {
+            v.saved = v.smaller(v.saved);
+            v.setBox(v.saved);
+        } else v.applyPlace();
         v.redraw();
         ipc.changed();
+    }
+    /// Whether a framed window that can change size is as big as the screen.
+    fn fills(v: *View) bool {
+        const o = v.output() orelse return false;
+        return v.framed() and v.tooBig(v.box, o);
+    }
+    fn tooBig(v: *View, b: Box, o: *Output) bool {
+        const lim = resizeLimits(v);
+        if (lim.w >= lim.mw or lim.h >= lim.mh) return false;
+        const wk = o.work;
+        return b.width * 20 >= wk.width * 19 and b.height * 20 >= (wk.height - v.barH()) * 19;
+    }
+    /// A size to go back to. One that fills the screen would leave no edge to
+    /// take hold of, so it becomes a smaller one in the middle.
+    pub fn smaller(v: *View, b: Box) Box {
+        const o = v.output() orelse return b;
+        if (!v.framed() or !v.tooBig(b, o)) return b;
+        const lim = resizeLimits(v);
+        const wk = o.work;
+        const t = v.barH();
+        const w = std.math.clamp(@divTrunc(wk.width * 2, 3), lim.w, lim.mw);
+        const h = std.math.clamp(@divTrunc(wk.height * 2, 3), lim.h, lim.mh);
+        return .{ .x = wk.x + @divTrunc(wk.width - w, 2), .y = wk.y + t + @divTrunc(wk.height - t - h, 2), .width = w, .height = h };
     }
     pub fn toggleMax(v: *View) void {
         v.setPlace(if (v.place == .max) .free else .max);
@@ -317,11 +343,16 @@ pub const View = struct {
     /// Button places inside the title bar, from its right end.
     fn button(b: Button, w: i32, h: i32) gfx.Rect {
         const s = h - 10;
-        return .{ .x = w - 6 - (if (b == .close) s + 6 else 2 * (s + 6) + 2), .y = 5, .w = s + 6, .h = s };
+        const nth: i32 = switch (b) {
+            .close => 1,
+            .maximize => 2,
+            else => 3,
+        };
+        return .{ .x = w - 4 - nth * (s + 8), .y = 5, .w = s + 6, .h = s };
     }
     /// Which button is at this spot of the title bar.
     pub fn buttonAt(v: *View, x: f64, y: f64) Button {
-        for ([_]Button{ .minimize, .close }) |b| {
+        for ([_]Button{ .minimize, .maximize, .close }) |b| {
             var r = button(b, v.box.width, v.barH());
             // The corner itself counts as the button.
             r.y = 0;
@@ -364,7 +395,7 @@ pub const View = struct {
         const mb = button(.minimize, w, h);
         const size = px(if (S.cfg.s.window_title_size > 0) @min(S.cfg.s.window_title_size, h - 4) else @min(S.cfg.s.font_size, h - 8), scale);
         _ = text.draw(&cv, px(12, scale), 0, ph, ti, size, col, active, px(mb.x - 20, scale));
-        for ([_]Button{ .minimize, .close }) |b| {
+        for ([_]Button{ .minimize, .maximize, .close }) |b| {
             const u = button(b, w, h);
             const r: gfx.Rect = .{ .x = px(u.x, scale), .y = px(u.y, scale), .w = px(u.w, scale), .h = px(u.h, scale) };
             const hot = v.hover == b;
@@ -377,6 +408,23 @@ pub const View = struct {
             const iy = r.y + @divTrunc(r.h - s, 2);
             if (b == .close) {
                 gfx.icon(&cv, .close, ix, iy, s, if (active or hot) th.accent_text else col);
+            } else if (b == .maximize) {
+                // One square, or two behind each other to go back.
+                const t = @max(1.2, 1.5 * scale);
+                const x0: f32 = @floatFromInt(ix + @divTrunc(s, 6));
+                const y0: f32 = @floatFromInt(iy + @divTrunc(s, 6));
+                const z: f32 = @floatFromInt(s - 2 * @divTrunc(s, 6));
+                const k: f32 = if (v.place == .max) @round(z / 4) else 0;
+                const top = y0 + k;
+                const e = x0 + z - k;
+                cv.line(x0, top, e, top, t, col);
+                cv.line(e, top, e, y0 + z, t, col);
+                cv.line(e, y0 + z, x0, y0 + z, t, col);
+                cv.line(x0, y0 + z, x0, top, t, col);
+                if (k > 0) {
+                    cv.line(x0 + k, y0, x0 + z, y0, t, col);
+                    cv.line(x0 + z, y0, x0 + z, y0 + z - k, t, col);
+                }
             } else {
                 const y: f32 = @floatFromInt(iy + @divTrunc(s * 3, 4));
                 cv.line(@floatFromInt(ix + @divTrunc(s, 5)), y, @floatFromInt(ix + s - @divTrunc(s, 5)), y, @max(1.4, 1.7 * scale), col);
@@ -392,8 +440,7 @@ pub const View = struct {
     fn onCommit(v: *View, _: ?*anyopaque) void {
         const x = v.kind.xdg;
         if (x.base.*.initial_commit) {
-            // No maximize button is offered; double-clicking the title does it.
-            _ = c.wlr_xdg_toplevel_set_wm_capabilities(x, c.WLR_XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN | c.WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE);
+            _ = c.wlr_xdg_toplevel_set_wm_capabilities(x, c.WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE | c.WLR_XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN | c.WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE);
             if (v.deco) |d| _ = c.wlr_xdg_toplevel_decoration_v1_set_mode(d, c.WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
             if (S.cursorOutput()) |o| _ = c.wlr_xdg_toplevel_set_bounds(x, o.work.width, o.work.height - S.cfg.s.window_titlebar);
             _ = c.wlr_xdg_toplevel_set_size(x, 0, 0);
@@ -446,7 +493,11 @@ pub const View = struct {
         v.keepOnScreen();
         v.saved = v.box;
         v.setBox(v.box);
-        const want_max = switch (v.kind) {
+        // Programs that remember a size also remember a full one. That is a
+        // maximized window, with a smaller size to go back to.
+        const full_size = v.fills();
+        v.saved = v.smaller(v.saved);
+        const want_max = full_size or switch (v.kind) {
             .xdg => |x| x.requested.maximized,
             .x11 => |x| x.maximized_vert and x.maximized_horz,
         };
@@ -466,6 +517,10 @@ pub const View = struct {
     fn firstPlace(v: *View, o: *Output) void {
         const t = v.barH();
         const wk = o.work;
+        if (v.framed()) {
+            v.box.width = @min(v.box.width, wk.width);
+            v.box.height = @min(v.box.height, wk.height - t);
+        }
         if (v.kind == .x11) {
             const x = v.kind.x11;
             const h: ?*c.xcb_size_hints_t = @ptrCast(x.size_hints);

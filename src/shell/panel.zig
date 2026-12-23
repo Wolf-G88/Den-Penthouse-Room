@@ -950,3 +950,74 @@ fn pinApp(_: usize) void {
 fn toDesk(v: usize) void {
     room.send("send {d} {d}", .{ v / 100, v % 100 });
 }
+
+// Something dragged by a program, over the panel
+
+const Rest = struct { s: *Surf, id: u32, arg: usize, x: i32 };
+var rest: ?Rest = null;
+/// The list that opened for it, and the button it belongs to.
+var rest_list: ?*Surf = null;
+var rest_from: usize = 0;
+/// Told by the window manager: over which surface it is, or nothing when it
+/// left or was let go.
+pub fn carry(name: ?[]const u8, xs: ?[]const u8, ys: ?[]const u8) void {
+    if (rest_list != pop.cur) rest_list = null;
+    const n = name orelse return endRest();
+    const x = std.fmt.parseFloat(f32, xs orelse return) catch return;
+    var y = std.fmt.parseFloat(f32, ys orelse return) catch return;
+    const out = outHere() orelse return;
+    // The sheet behind an open list also covers the panel.
+    const sheet = rest_list != null and std.mem.eql(u8, n, "den-room-sheet");
+    if (sheet) {
+        const from: f32 = @floatFromInt(if (top()) 0 else desk.sizeOf(out)[1] - height());
+        y -= from;
+        if (y < 0 or y >= @as(f32, @floatFromInt(height()))) {
+            // Off the list again: it must not stand in the way of the drop.
+            // The gap between it and the panel is still on the way there.
+            const l = rest_list.?;
+            const box: gfx.Rect = .{ .x = l.o.margin[3], .y = l.o.margin[0], .w = wl.times(l.w, l.o.zoom), .h = wl.times(l.h, l.o.zoom) };
+            if (box.inset(-24).has(@intFromFloat(x), @intFromFloat(y + from))) return forget();
+            return endRest();
+        }
+    }
+    const want = if (sheet) "den-room-panel" else n;
+    const s = for (wl.surfs.items) |s| {
+        if (!s.dead and std.mem.eql(u8, s.o.name, want) and (s.o.out == null or s.o.out == out)) break s;
+    } else return forget();
+    const h = s.at(x / s.o.zoom, y / s.o.zoom) orelse return forget();
+    if (rest_list != s) {
+        if (h.id != task_id) return forget();
+        if (rest_list != null) {
+            if (h.arg == rest_from) return forget();
+            endRest();
+        }
+    }
+    if (rest) |r| if (r.s == s and r.id == h.id and r.arg == h.arg) return;
+    forget();
+    rest = .{ .s = s, .id = h.id, .arg = h.arg, .x = @intFromFloat(x) };
+    run.after(350, rested, 0);
+}
+fn endRest() void {
+    forget();
+    if (rest_list != null) pop.close();
+    rest_list = null;
+}
+fn forget() void {
+    rest = null;
+    run.cancel(rested, 0);
+}
+fn rested(_: usize) void {
+    const r = rest orelse return;
+    rest = null;
+    for (wl.surfs.items) |s| {
+        if (s == r.s and !s.dead) break;
+    } else return;
+    if (rest_list == r.s) {
+        rest_list = null;
+        return pop.pickAt(r.s, r.arg);
+    }
+    pop.close();
+    tasks.rest(r.s, r.arg, r.x);
+    rest_list = pop.cur;
+    rest_from = r.arg;
+}

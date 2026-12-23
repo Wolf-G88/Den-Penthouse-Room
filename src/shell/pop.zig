@@ -154,6 +154,10 @@ fn drawMenu(s: *Surf, p: *Paint) void {
         if (it.more) p.icon(.chevron, r.x + r.w - 22, r.y + @divTrunc(r.h - 16, 2), 16, col);
     }
 }
+/// Something is dragged and rests on this line.
+pub fn pickAt(s: *Surf, i: usize) void {
+    if (cur == s and s.o.do == &menu_do and i < items.items.len) pick(i);
+}
 fn actMenu(_: *Surf, _: u32, i: usize, _: u32) void {
     pick(i);
 }

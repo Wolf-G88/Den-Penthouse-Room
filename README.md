@@ -47,9 +47,12 @@ A screenshot asks for its name, format (PNG, JPEG or BMP) and folder. Enter
 saves it; Esc only copies it. Settings, Desktop can save without asking.
 
 Programs made for Wayland and for X11 run side by side, each in its own way.
-Files and text can be copied and dragged from one kind to the other.
+Files and text can be copied and dragged from one kind to the other. While you
+drag something, hold it over a button on the panel and that window comes to the
+front, so you can drop it there.
 
-Title bars have two buttons, minimize and close. Double-click one to maximize.
+Title bars have three buttons: minimize, maximize or restore, and close. A
+double click on a title bar does the same as the middle one.
 
 Everything can be changed in Settings, or by hand in `~/.config/den-room`:
 `room.conf`, `shortcuts.conf`, `themes/*.theme`. Changes apply when you save.

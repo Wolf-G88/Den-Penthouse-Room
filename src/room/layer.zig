@@ -33,6 +33,11 @@ pub const Layer = struct {
         } else if (y.late) arrange(o);
     }
     fn onMap(y: *Layer, _: ?*anyopaque) void {
+        // Only now does the room it reserves count.
+        if (y.ls.current.exclusive_zone > 0) if (y.out()) |o| {
+            arrange(o);
+            view.rearrange();
+        };
         input.layerFocus(y);
         input.refreshPointer();
     }
@@ -50,6 +55,7 @@ pub const Layer = struct {
             break;
         };
         input.layerGone(y);
+        input.layerFreed(y);
         gpa.destroy(y);
     }
     fn onPopup(y: *Layer, d: ?*anyopaque) void {

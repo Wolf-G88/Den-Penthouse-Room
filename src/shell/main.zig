@@ -213,6 +213,7 @@ fn onDo(line: []const u8) void {
         const by = it.next() orelse return desk.place();
         desk.growWidget(n, std.fmt.parseInt(i32, by, 10) catch return);
     }
+    if (eql(u8, verb, "carry")) panel.carry(it.next(), it.next(), it.next());
     if (eql(u8, verb, "icon-size")) desk.stepIcons(eql(u8, rest, "up"));
     if (eql(u8, verb, "power")) @import("power.zig").open();
     if (eql(u8, verb, "window-menu")) panel.windowMenu(std.fmt.parseInt(u32, rest, 10) catch return, room.at_x, room.at_y);

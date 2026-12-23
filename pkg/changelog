@@ -1,3 +1,16 @@
+den-penthouse-room (0.1.5) unstable; urgency=low
+
+  * A maximize and restore button on every title bar.
+  * A program that remembers a full size opens maximized and has a smaller
+    size to go back to, so its edges can always be reached.
+  * Large windows end at the panel, no longer behind it.
+  * Something dragged and held over a button on the panel brings its window to
+    the front. With several windows a list opens to hold it over.
+  * A file dragged out of a window reaches the window on top of it, also from
+    programs that only look at their own bounds, such as Den Penthouse.
+
+ -- Wolf Tech <Wolf-G88@users.noreply.github.com>  Wed, 23 Dec 2026 03:50:00 +0000
+
 den-penthouse-room (0.1.4) unstable; urgency=low
 
   * Files and text can be copied and dragged between X11 and Wayland programs,

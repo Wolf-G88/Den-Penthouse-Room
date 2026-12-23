@@ -308,6 +308,15 @@ pub fn press(s: *Surf, i: usize, b: u32, mx: i32) void {
     const at = panel.nextTo(s, mx, 260);
     pop.show(at[0], at[1], !panel.top());
 }
+/// A file is dragged and rests on a button: its window comes to the front, or
+/// the list of its windows opens.
+pub fn rest(s: *Surf, i: usize, mx: i32) void {
+    if (i >= buttons.len) return;
+    const t = list[buttons[i].task];
+    const only: ?u32 = buttons[i].win orelse if (t.wins.items.len == 1) t.wins.items[0] else null;
+    if (only) |w| return room.send("focus {d}", .{w});
+    if (t.wins.items.len > 1) press(s, i, c.BTN_LEFT, mx);
+}
 fn go(comptime cmd: []const u8) *const fn (usize) void {
     return struct {
         fn f(i: usize) void {
