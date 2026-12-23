@@ -122,18 +122,35 @@ pub const Output = struct {
             c.wlr_output_layout_remove(S.layout, o.out);
             return;
         }
+        S.log.info("screen {s}: {d}x{d} dots, {d}x{d} mm, scale {d:.2}", .{ C.str(o.out.name), o.out.width, o.out.height, o.out.phys_width, o.out.phys_height, o.out.scale });
         const lo = if (w.placed) c.wlr_output_layout_add(S.layout, o.out, w.x, w.y) else c.wlr_output_layout_add_auto(S.layout, o.out);
         if (lo != null) c.wlr_scene_output_layout_add_output(S.scene_layout, lo, o.so);
     }
     fn autoScale(o: *Output, mode: ?*c.wlr_output_mode) f32 {
         const m = mode orelse return 1;
-        if (o.out.phys_width <= 0) return 1;
-        const dpi = @as(f32, @floatFromInt(m.width)) * 25.4 / @as(f32, @floatFromInt(o.out.phys_width));
-        // Televisions and projectors report odd sizes; only laptops and
-        // monitors with a believable one are scaled on their own.
-        return if (o.out.phys_width > 900 or dpi > 500) 1 else if (dpi >= 190) 2 else if (dpi >= 140) 1.5 else 1;
+        return guessScale(m.width, o.out.phys_width);
     }
 };
+
+/// Picks a size for a screen nobody has set up: its width in dots and in
+/// millimetres. Televisions are looked at from further away than their dots
+/// suggest, and projectors report odd sizes.
+fn guessScale(dots: i32, mm: i32) f32 {
+    if (mm <= 0) return if (dots >= 3840) 1.5 else 1;
+    const dpi = @as(f32, @floatFromInt(dots)) * 25.4 / @as(f32, @floatFromInt(mm));
+    if (dpi > 500) return 1;
+    if (mm > 900) return if (dots >= 3840) 1.5 else 1;
+    return if (dpi >= 190) 2 else if (dpi >= 150) 1.5 else if (dpi >= 125) 1.25 else 1;
+}
+test guessScale {
+    const eq = std.testing.expectEqual;
+    try eq(@as(f32, 1), guessScale(1920, 527)); // 24 inch full HD
+    try eq(@as(f32, 1), guessScale(2560, 597)); // 27 inch 1440p
+    try eq(@as(f32, 1.5), guessScale(3840, 597)); // 27 inch 4K
+    try eq(@as(f32, 1.25), guessScale(3840, 697)); // 32 inch 4K
+    try eq(@as(f32, 1.5), guessScale(3840, 1210)); // 55 inch 4K television
+    try eq(@as(f32, 2), guessScale(2880, 302)); // laptop
+}
 
 pub const Want = struct { off: bool = false, scale: f32 = 0, w: i32 = 0, h: i32 = 0, hz: i32 = 0, x: i32 = 0, y: i32 = 0, placed: bool = false, turn: c_uint = 0, vrr: bool = false };
 
