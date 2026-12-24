@@ -4,13 +4,23 @@ A lean desktop for Linux by Wolf Tech, written in Zig. It is made to stand in
 for KDE Plasma: panel, start menu, widgets, notifications, settings, sound,
 network, screens. It starts nothing you did not ask for.
 
-This is version 0.1.14. It is young: please keep your present desktop installed
+This is version 0.1.15. It is young: please keep your present desktop installed
 while you try it. [What each version changed](pkg/changelog).
 
 ## Install
 
 For 64-bit Intel and AMD PCs with Debian 13 or later, or Ubuntu 24.04 or later.
-**[Download the package](https://github.com/Wolf-G88/Den-Penthouse-Room/raw/download/den-penthouse-room_amd64.deb)**
+Add the repository once, then install and update in Discover or with apt.
+
+```sh
+sudo mkdir -p /etc/apt/keyrings
+sudo wget -O /etc/apt/keyrings/den-penthouse-room.gpg https://wolf-g88.github.io/Den-Penthouse-Room/den-penthouse-room.gpg
+sudo wget -O /etc/apt/sources.list.d/den-penthouse-room.sources https://wolf-g88.github.io/Den-Penthouse-Room/den-penthouse-room.sources
+sudo apt update
+sudo apt install den-penthouse-room
+```
+
+Or without the repository, and so without updates: **[download the package](https://github.com/Wolf-G88/Den-Penthouse-Room/raw/download/den-penthouse-room_amd64.deb)**
 (about 1 MB), then, in the folder it was saved to:
 
     sudo apt install ./den-penthouse-room_amd64.deb
@@ -24,8 +34,8 @@ is picked, then log in. To go back, log out and pick the other one.
 [Den Penthouse](https://github.com/Wolf-G88/Den-Penthouse) is its file manager
 and opens with Meta+E.
 
-To remove it: `sudo apt remove den-penthouse-room`. A new version installs the
-same way as the first; there is no automatic update yet.
+To remove it: `sudo apt remove den-penthouse-room`. An update takes effect when
+you log out and back in.
 
 ## What it is
 
@@ -78,7 +88,6 @@ telemetry and no forced autostart.
 **Not there yet**
 - Touchpad gestures and VR headsets have code, but nobody has tried them on real
   hardware
-- An APT repository, and a place in Discover
 
 ## Good to know
 
