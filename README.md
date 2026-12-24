@@ -4,7 +4,7 @@ A lean desktop for Linux by Wolf Tech, written in Zig. It is made to stand in
 for KDE Plasma: panel, start menu, widgets, notifications, settings, sound,
 network, screens. It starts nothing you did not ask for.
 
-This is version 0.1.15. It is young: please keep your present desktop installed
+This is version 0.1.16. It is young: please keep your present desktop installed
 while you try it. [What each version changed](pkg/changelog).
 
 ## Install
@@ -66,6 +66,8 @@ telemetry and no forced autostart.
   screen, a window or an area
 - Sound (past 100% if you switch that on), Wi-Fi, Bluetooth, brightness, battery,
   night light
+- Power: what the power button, the sleep button and closing the lid do, plugged
+  in and on battery
 - Display scaling and several monitors
 - Lock screen with a picture of your choice; login without a password if you
   want it
@@ -126,8 +128,11 @@ Right-click an empty spot of the panel for the task manager. It opens
 [Den Task Manager](https://github.com/Wolf-G88/Den-Task-Manager); Settings,
 Programs can name another.
 
-Right-click an icon on the desktop to open it with another program, copy it,
-rename it or move it to the trash. The trash has Empty trash.
+Right-click an icon on the desktop to open it with another program, once or
+always, copy it, rename it or move it to the trash. The trash has Empty trash.
+
+Plugged in, closing a laptop only switches its screen off and everything keeps
+running; on battery it sleeps. Settings, Power changes that.
 
 There are 6 desktops to begin with. Settings, Desktop goes from 1 to 12.
 
