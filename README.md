@@ -159,5 +159,5 @@ wlroots and libdisplay-info are built in from `vendor/`.
 
 ## Licence
 
-MIT, except the Wolf Tech name and logo (`pkg/wolf-tech.jpg`), which belong to
+MIT, except the Wolf Tech name and logo (`pkg/wolf-tech.jpg`, `pkg/icons`), which belong to
 Wolf Tech. What others wrote is named in `pkg/copyright`.

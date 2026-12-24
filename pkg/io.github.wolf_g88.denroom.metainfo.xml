@@ -24,7 +24,7 @@
   <url type="bugtracker">https://github.com/Wolf-G88/Den-Penthouse-Room/issues</url>
   <url type="vcs-browser">https://github.com/Wolf-G88/Den-Penthouse-Room</url>
   <launchable type="desktop-id">den-room-settings.desktop</launchable>
-  <icon type="stock">preferences-desktop</icon>
+  <icon type="stock">den-penthouse-room</icon>
   <categories>
     <category>System</category>
   </categories>
@@ -38,6 +38,11 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.15" date="2026-12-23">
+      <description>
+        <p>Software centers such as Discover show the program with its own page and logo.</p>
+      </description>
+    </release>
     <release version="0.1.14" date="2026-12-23">
       <description>
         <p>A switch lets the speakers go past 100%, to 150%.</p>

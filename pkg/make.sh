@@ -18,6 +18,21 @@ install -Dm 644 pkg/denroom-portals.conf "$r/usr/share/xdg-desktop-portal/denroo
 m=io.github.wolf_g88.denroom.metainfo.xml
 grep -q "version=\"$v\"" "pkg/$m" || { echo "add $v to the releases in pkg/$m"; exit 1; }
 install -Dm 644 "pkg/$m" "$r/usr/share/metainfo/$m"
+for f in pkg/icons/*.png; do s=$(basename "$f" .png); install -Dm 644 "$f" "$r/usr/share/icons/hicolor/${s}x$s/apps/den-penthouse-room.png"; done
+# Software centers such as Discover only show a program's own page when they
+# know its package. The metainfo file can't say that; this list can.
+cat_dir=$r/usr/share/swcatalog
+mkdir -p "$cat_dir/xml"
+{
+    echo '<?xml version="1.0" encoding="UTF-8"?>'
+    echo '<components version="0.16" origin="den-penthouse-room">'
+    sed -e '/^<?xml/d' -e '/<metadata_license>/d' \
+        -e 's|^  <launchable|  <pkgname>den-penthouse-room</pkgname>\n&|' \
+        -e 's|^  <icon type="stock">.*|&\n  <icon type="cached" width="64" height="64">den-penthouse-room.png</icon>\n  <icon type="cached" width="128" height="128">den-penthouse-room.png</icon>|' \
+        "pkg/$m"
+    echo '</components>'
+} > "$cat_dir/xml/den-penthouse-room.xml"
+for s in 64 128; do install -Dm 644 pkg/icons/$s.png "$cat_dir/icons/den-penthouse-room/${s}x$s/den-penthouse-room.png"; done
 install -Dm 644 pkg/copyright "$r/usr/share/doc/den-penthouse-room/copyright"
 gzip -9nc pkg/changelog > "$r/usr/share/doc/den-penthouse-room/changelog.gz"
 install -Dm 644 README.md "$r/usr/share/doc/den-penthouse-room/README.md"
