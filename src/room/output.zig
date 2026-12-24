@@ -123,6 +123,7 @@ pub const Output = struct {
             return;
         }
         S.log.info("screen {s}: {d}x{d} dots, {d}x{d} mm, scale {d:.2}", .{ C.str(o.out.name), o.out.width, o.out.height, o.out.phys_width, o.out.phys_height, o.out.scale });
+        defer if (shut and own(o)) setPower(o.out, false);
         const lo = if (w.placed) c.wlr_output_layout_add(S.layout, o.out, w.x, w.y) else c.wlr_output_layout_add_auto(S.layout, o.out);
         if (lo != null) c.wlr_scene_output_layout_add_output(S.scene_layout, lo, o.so);
     }
@@ -323,10 +324,33 @@ pub fn sleep(off: bool) void {
     asleep = off;
     for (S.outputs.items) |o| {
         var it: ?*c.wlr_output_layout_output = @ptrCast(c.wlr_output_layout_get(S.layout, o.out));
-        if (it != null) setPower(o.out, !off);
+        if (it != null and !(shut and own(o))) setPower(o.out, !off);
         it = null;
         if (!off) o.night_dirty = true;
     }
+}
+
+/// The laptop's own screen stays off, whatever wakes the others.
+var shut = false;
+fn own(o: *Output) bool {
+    const n = std.mem.span(o.out.*.name);
+    for ([_][]const u8{ "eDP", "LVDS", "DSI" }) |p| if (std.mem.startsWith(u8, n, p)) return true;
+    return false;
+}
+/// Whether there is a screen besides the laptop's own.
+pub fn another() bool {
+    for (S.outputs.items) |o| if (!own(o) and c.wlr_output_layout_get(S.layout, o.out) != null) return true;
+    return false;
+}
+/// Switches only the laptop's own screen, for the lid.
+pub fn panels(on: bool) void {
+    if (shut == !on) return;
+    shut = !on;
+    if (on and asleep) return sleep(false);
+    for (S.outputs.items) |o| if (own(o) and c.wlr_output_layout_get(S.layout, o.out) != null) {
+        setPower(o.out, on);
+        o.night_dirty = true;
+    };
 }
 
 // Night light

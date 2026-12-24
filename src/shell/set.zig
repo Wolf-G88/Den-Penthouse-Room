@@ -19,13 +19,13 @@ const gpa = std.heap.c_allocator;
 
 pub var gone = false;
 var win: *Surf = undefined;
-const Page = enum { look, sizes, desktop, panel, fonts, colours, screens, input, shortcuts, programs, login, about };
+const Page = enum { look, sizes, desktop, panel, fonts, colours, screens, input, shortcuts, programs, power, login, about };
 const names = [_]struct { Page, []const u8, look.Sign }{
     .{ .look, "Look", .paw },            .{ .sizes, "Sizes", .screen },
     .{ .colours, "Colours", .moon },   .{ .fonts, "Fonts and icons", .clipboard },
     .{ .desktop, "Desktop", .screen },   .{ .panel, "Panel", .terminal },   .{ .screens, "Screens", .screen },
     .{ .input, "Keyboard, mouse", .mic }, .{ .shortcuts, "Shortcuts", .gear }, .{ .programs, "Programs", .globe },
-    .{ .login, "Login", .lock },         .{ .about, "About", .bell },
+    .{ .power, "Power", .power },         .{ .login, "Login", .lock },         .{ .about, "About", .bell },
 };
 var page: Page = .look;
 var scroll: i32 = 0;
@@ -42,7 +42,14 @@ pub fn open(p: []const u8) !void {
     page = std.meta.stringToEnum(Page, p) orelse .look;
     run.ask("fc-list : family 2>/dev/null | cut -d, -f1 | sort -u", "", 0, onFonts);
     login = loginState();
+    run.ask("busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate", "", 0, onHibernate);
     win = Surf.window(.{ .name = "", .do = &do, .w = 920, .h = 640, .clear = false }, "Settings", "den-room-settings") orelse return error.NoWindow;
+}
+/// Whether this computer can hibernate, which needs enough swap space.
+var hibernates = false;
+fn onHibernate(t: []const u8, _: usize) void {
+    hibernates = std.mem.indexOf(u8, t, "\"yes\"") != null or std.mem.indexOf(u8, t, "\"challenge\"") != null;
+    redraw();
 }
 pub fn redraw() void {
     win.redraw();
@@ -597,6 +604,37 @@ const pages = struct {
             button(.{ .x = R() - 100, .y = Y + 2, .w = 100, .h = 30 }, "Remove", false, .{ .call = .{ .f = dropStart, .arg = i } });
             Y += 38;
         }
+    }
+    /// What a button or the lid may do. The lid can't ask, and restarting by it helps nobody.
+    fn press(name: []const u8, k: []const u8, cur: conf.Press, is_lid: bool) void {
+        label(name);
+        var x: i32 = CX;
+        for ([_]struct { conf.Press, []const u8 }{ .{ .nothing, "Nothing" }, .{ .@"screen-off", "Screen off" }, .{ .lock, "Lock" }, .{ .sleep, "Sleep" }, .{ .hibernate, "Hibernate" }, .{ .restart, "Restart" }, .{ .@"shut-down", "Shut down" }, .{ .ask, "Ask" } }) |o| {
+            if (o[0] == .hibernate and !hibernates and cur != .hibernate) continue;
+            if (is_lid and (o[0] == .restart or o[0] == .ask) and cur != o[0]) continue;
+            chip(&x, CX, o[1], cur == o[0], .{ .set = .{ k, @tagName(o[0]) } });
+        }
+        Y += 40;
+    }
+    pub fn power() void {
+        const s = &lk.cfg.s;
+        const laptop = common.supply.read().battery;
+        heading(if (laptop) "Plugged in" else "Buttons");
+        press("Power button", "power.button_ac", s.power_button_ac, false);
+        press("Sleep button", "power.sleep_ac", s.power_sleep_ac, false);
+        if (laptop) {
+            press("Closing the lid", "power.lid_ac", s.power_lid_ac, true);
+            heading("On battery");
+            press("Power button", "power.button_battery", s.power_button_battery, false);
+            press("Sleep button", "power.sleep_battery", s.power_sleep_battery, false);
+            press("Closing the lid", "power.lid_battery", s.power_lid_battery, true);
+            note("With the lid set to Nothing, Screen off or Lock, programs and the internet keep running. If the plug is pulled while the lid is shut, the choice for battery counts within half a minute.");
+            note("With another screen connected, closing the lid only switches the laptop's own screen off.");
+        }
+        note(if (hibernates) "Ask opens the window with Lock, Sleep, Log out, Restart and Shut down." else "Ask opens the window with Lock, Sleep, Log out, Restart and Shut down. Hibernate is missing here because this computer is not set up for it.");
+        heading("When nobody is there");
+        step("Screen off after", "screen_off", 5, " min");
+        note("0 means never.");
     }
     pub fn login() void {
         const L = @This().state;

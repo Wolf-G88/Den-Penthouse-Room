@@ -13,6 +13,8 @@ pub const Side = enum { bottom, top };
 pub const Format = enum { png, jpeg, bmp };
 pub const Buttons = enum { icons, names, separate };
 pub const Place = enum { center, right };
+/// What a button or the lid does.
+pub const Press = enum { nothing, @"screen-off", lock, sleep, hibernate, restart, @"shut-down", ask };
 pub const Align = enum { left, center };
 
 /// Names map to the file by turning `_` into `.` once: `panel_size` is `panel.size`.
@@ -82,6 +84,13 @@ pub const Settings = struct {
     screenshot_folder: []const u8 = "",
     screenshot_format: Format = .png,
     screen_off: i32 = 0,
+    power_button_ac: Press = .ask,
+    power_button_battery: Press = .ask,
+    power_sleep_ac: Press = .sleep,
+    power_sleep_battery: Press = .sleep,
+    /// Plugged in, a shut laptop goes on working.
+    power_lid_ac: Press = .@"screen-off",
+    power_lid_battery: Press = .sleep,
     apps_files: []const u8 = "penthouse",
     apps_terminal: []const u8 = "",
     apps_browser: []const u8 = "",

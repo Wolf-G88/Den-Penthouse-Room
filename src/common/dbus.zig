@@ -219,9 +219,19 @@ pub const Bus = struct {
         return open(try std.fmt.bufPrint(&b, "unix:path={s}/bus", .{posix.getenv("XDG_RUNTIME_DIR") orelse return error.NoBus}));
     }
     pub fn system() !Bus {
-        return open(posix.getenv("DBUS_SYSTEM_BUS_ADDRESS") orelse "unix:path=/run/dbus/system_bus_socket");
+        return open(system_address());
+    }
+    /// The same, for answers that bring an open file with them; see `fillFd`.
+    pub fn systemFds() !Bus {
+        return openWith(system_address(), true);
+    }
+    fn system_address() []const u8 {
+        return posix.getenv("DBUS_SYSTEM_BUS_ADDRESS") orelse "unix:path=/run/dbus/system_bus_socket";
     }
     fn open(s: []const u8) !Bus {
+        return openWith(s, false);
+    }
+    fn openWith(s: []const u8, files: bool) !Bus {
         if (!std.mem.startsWith(u8, s, "unix:")) return error.NoBus;
         var un: linux.sockaddr.un = .{ .path = @splat(0) };
         var len: usize = 0;
@@ -247,19 +257,27 @@ pub const Bus = struct {
         const uid = try std.fmt.bufPrint(&id, "{d}", .{linux.getuid()});
         var out: [80]u8 = undefined;
         try bus.sendAll(try std.fmt.bufPrint(&out, "\x00AUTH EXTERNAL {x}\r\n", .{uid}));
-        var line: [512]u8 = undefined;
-        var n: usize = 0;
-        while (n < 2 or line[n - 1] != '\n') {
-            if (n == line.len) return error.NoBus;
-            try bus.ready(3000);
-            if (try posix.read(fd, line[n..][0..1]) == 0) return error.NoBus;
-            n += 1;
+        try bus.expect("OK ");
+        if (files) {
+            try bus.sendAll("NEGOTIATE_UNIX_FD\r\n");
+            try bus.expect("AGREE_UNIX_FD");
         }
-        if (!std.mem.startsWith(u8, &line, "OK ")) return error.NoBus;
         try bus.sendAll("BEGIN\r\n");
         const r = try bus.ask("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello", "", "");
         r.deinit();
         return bus;
+    }
+    /// Reads one line of the greeting.
+    fn expect(b: *Bus, what: []const u8) !void {
+        var line: [512]u8 = undefined;
+        var n: usize = 0;
+        while (n < 2 or line[n - 1] != '\n') {
+            if (n == line.len) return error.NoBus;
+            try b.ready(3000);
+            if (try posix.read(b.fd, line[n..][0..1]) == 0) return error.NoBus;
+            n += 1;
+        }
+        if (!std.mem.startsWith(u8, line[0..n], what)) return error.NoBus;
     }
     fn ready(b: *Bus, ms: i32) !void {
         var p = [_]posix.pollfd{.{ .fd = b.fd, .events = posix.POLL.IN, .revents = 0 }};
@@ -322,6 +340,28 @@ pub const Bus = struct {
         const n = try posix.read(b.fd, b.in.unusedCapacitySlice());
         if (n == 0) return error.Closed;
         b.in.items.len += n;
+    }
+
+    /// `fill`, returning the open file that came along, if one did.
+    pub fn fillFd(b: *Bus) !?i32 {
+        try b.in.ensureUnusedCapacity(gpa, 16 << 10);
+        const free = b.in.unusedCapacitySlice();
+        const Control = extern struct { len: usize, level: i32, type: i32, fd: i32, pad: i32 = 0 };
+        var control: Control = undefined;
+        var iov = [_]posix.iovec{.{ .base = free.ptr, .len = free.len }};
+        var h: linux.msghdr = .{ .name = null, .namelen = 0, .iov = &iov, .iovlen = 1, .control = &control, .controllen = @sizeOf(Control), .flags = 0 };
+        const rc = linux.recvmsg(b.fd, &h, posix.MSG.CMSG_CLOEXEC);
+        switch (posix.errno(rc)) {
+            .SUCCESS => {},
+            .INTR, .AGAIN => return null,
+            else => return error.Closed,
+        }
+        if (rc == 0) return error.Closed;
+        b.in.items.len += rc;
+        const SCM_RIGHTS = 1;
+        const one_fd = @offsetOf(Control, "fd") + @sizeOf(i32);
+        if (h.controllen < one_fd or control.level != posix.SOL.SOCKET or control.type != SCM_RIGHTS or control.len < one_fd) return null;
+        return control.fd;
     }
 
     /// Calls a method and waits for the answer. Only for use before calls to us

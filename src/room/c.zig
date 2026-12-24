@@ -28,6 +28,7 @@ pub const c = @cImport({
     @cInclude("wlr/types/wlr_foreign_toplevel_management_v1.h");
     @cInclude("wlr/types/wlr_fractional_scale_v1.h");
     @cInclude("wlr/types/wlr_gamma_control_v1.h");
+    @cInclude("wlr/types/wlr_switch.h");
     @cInclude("wlr/types/wlr_idle_inhibit_v1.h");
     @cInclude("wlr/types/wlr_idle_notify_v1.h");
     @cInclude("wlr/types/wlr_input_device.h");

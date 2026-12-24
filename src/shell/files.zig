@@ -140,6 +140,7 @@ pub fn openWith(p: []const u8, xy: [2]i32) void {
         \\t=$(LC_ALL=C gio info -a standard::content-type "$f" 2>/dev/null | sed -n 's/.*content-type: //p')
         \\[ -n "$t" ] || t=$(xdg-mime query filetype "$f" 2>/dev/null)
         \\t=${{t%%;*}}
+        \\echo "T $t"
         \\d=$(xdg-mime query default "$t" 2>/dev/null)
         \\echo "$d"
         \\case $t in text/plain) u=;; text/*) u=text/plain;; *) u=;; esac
@@ -158,14 +159,47 @@ fn onWith(t: []const u8, _: usize) void {
     var n: usize = 0;
     var had: std.StaticBitSet(4096) = .initEmpty();
     var it = std.mem.tokenizeScalar(u8, t, '\n');
-    while (it.next()) |id| for (apps.list.items, 0..) |x, i| {
+    with_type.clearRetainingCapacity();
+    offered = 0;
+    var def = true;
+    while (it.next()) |id| if (std.mem.startsWith(u8, id, "T ")) with_type.appendSlice(gpa, id[2..]) catch {} else for (apps.list.items, 0..) |x, i| {
         if (i >= 4096 or had.isSet(i) or !std.mem.endsWith(u8, id, ".desktop") or !std.mem.eql(u8, x.id, id[0 .. id.len - 8])) continue;
         had.set(i);
+        if (offered < offer.len) {
+            offer[offered] = .{ .app = i, .now = def };
+            offered += 1;
+        }
+        def = false;
         if (n < 15) pop.add(.{ .label = pop.keep().dupe(u8, x.name) catch continue, .go = startWith, .arg = i });
         n += 1;
     };
-    if (n == 0) pop.add(.{ .label = "No program here says it opens this" });
+    if (n == 0) pop.add(.{ .label = "No program here says it opens this" }) else if (with_type.items.len > 0) {
+        pop.add(.{ .label = "", .line = true });
+        pop.add(.{ .label = "Always open these with", .go = menuAlways, .more = true });
+    }
     pop.show(with_xy[0], with_xy[1], false);
+}
+/// The kind of file the menu is about, and the programs in it.
+var with_type: std.ArrayList(u8) = .empty;
+var offer: [15]struct { app: usize, now: bool } = undefined;
+var offered: usize = 0;
+fn menuAlways(_: usize) void {
+    _ = pop.fresh();
+    for (offer[0..offered]) |o| if (o.app < apps.list.items.len) pop.add(.{ .label = pop.keep().dupe(u8, apps.list.items[o.app].name) catch continue, .ticked = o.now, .go = always, .arg = o.app });
+    pop.show(with_xy[0], with_xy[1], false);
+}
+/// Every program that asks the system what opens a file goes by this.
+fn always(i: usize) void {
+    if (i >= apps.list.items.len) return;
+    var ar = std.heap.ArenaAllocator.init(gpa);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const id = std.fmt.allocPrint(a, "{s}.desktop", .{apps.list.items[i].id}) catch return;
+    run.ask(std.fmt.allocPrint(a, "{{ gio mime {s} {s} || xdg-mime default {s} {s}; }} >/dev/null 2>&1 && echo ok", .{ run.quote(a, with_type.items), run.quote(a, id), run.quote(a, id), run.quote(a, with_type.items) }) catch return, "", i, onAlways);
+}
+fn onAlways(t: []const u8, i: usize) void {
+    if (!std.mem.startsWith(u8, t, "ok")) return notify.say("dialog-error", "The choice was not saved", "The system's list of programs could not be written.", "");
+    startWith(i);
 }
 fn startWith(i: usize) void {
     if (i >= apps.list.items.len) return;

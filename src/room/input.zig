@@ -9,6 +9,7 @@ const ipc = @import("ipc.zig");
 const View = view.View;
 const Layer = @import("layer.zig").Layer;
 const output = @import("output.zig");
+const power = @import("power.zig");
 const overview = @import("overview.zig");
 const actions = @import("actions.zig");
 const keys = @import("keys.zig");
@@ -147,6 +148,11 @@ pub fn reload() void {
 const Device = struct {
     dev: *c.wlr_input_device,
     l_destroy: c.wl_listener = zl,
+    l_switch: c.wl_listener = zl,
+    fn onSwitch(_: *Device, data: ?*anyopaque) void {
+        const e: *c.wlr_switch_toggle_event = @ptrCast(@alignCast(data));
+        if (e.switch_type == c.WLR_SWITCH_TYPE_LID) power.lid(e.switch_state == c.WLR_SWITCH_STATE_ON);
+    }
     fn onDestroy(d: *Device, _: ?*anyopaque) void {
         C.unhookAll(d);
         for (devices.items, 0..) |x, i| if (x == d) {
@@ -174,6 +180,7 @@ fn addDevice(dev: *c.wlr_input_device) void {
             tune(dev);
             c.wlr_cursor_attach_input_device(S.cursor, dev);
         },
+        c.WLR_INPUT_DEVICE_SWITCH => hook(d, "l_switch", &c.wlr_switch_from_input_device(dev).*.events.toggle, Device.onSwitch),
         else => {},
     }
 }
@@ -240,6 +247,12 @@ const Keyboard = struct {
                 if (S.session) |s| _ = c.wlr_session_change_vt(s, syms[i] - c.XKB_KEY_XF86Switch_VT_1 + 1);
                 return true;
             }
+        }
+        const held_mods = c.wlr_keyboard_get_modifiers(k.kb) & keys.all;
+        for (0..@intCast(@max(0, c.xkb_state_key_get_syms(k.kb.xkb_state, code + 8, &syms)))) |i| {
+            // A shortcut of the user's own for that button goes first.
+            if (!S.locked and binds.find(held_mods, c.xkb_keysym_to_lower(syms[i])) != null) continue;
+            if (power.key(syms[i])) return true;
         }
         if (S.locked) return false;
         const mods = c.wlr_keyboard_get_modifiers(k.kb) & keys.all;
@@ -925,6 +938,7 @@ fn onInhibit(_: *@TypeOf(links), d: ?*anyopaque) void {
     c.wlr_idle_notifier_v1_set_inhibited(idle, true);
 }
 fn active() void {
+    power.alive();
     c.wlr_idle_notifier_v1_notify_activity(idle, S.seat);
     if (output.asleep) output.sleep(false);
     const m = S.cfg.s.screen_off;

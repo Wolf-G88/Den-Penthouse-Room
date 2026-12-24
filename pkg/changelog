@@ -1,3 +1,17 @@
+den-penthouse-room (0.1.16) unstable; urgency=low
+
+  * Settings has a Power page: what the power button, the sleep button and
+    closing the lid do, plugged in and on battery. Nothing, screen off, lock,
+    sleep, hibernate, restart, shut down, or ask.
+  * Plugged in, closing the lid only switches the screen off, so programs and
+    the internet keep running. On battery it sleeps. The power button asks.
+  * A downloaded package opens in Discover instead of Ark. Pictures, text,
+    video and music have sensible first choices too.
+  * Right-click on a file on the desktop, Open with, can set the program that
+    always opens that kind of file.
+
+ -- Wolf Tech <Wolf-G88@users.noreply.github.com>  Thu, 24 Dec 2026 05:35:00 +0000
+
 den-penthouse-room (0.1.15) unstable; urgency=low
 
   * Discover and other software centers can show the program with its own page
