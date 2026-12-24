@@ -1,0 +1,162 @@
+---
+File: DEP-11
+Version: '1.0'
+Origin: den-penthouse-room-stable-main
+---
+Type: desktop-application
+ID: io.github.wolf_g88.denroom
+Package: den-penthouse-room
+ProjectLicense: MIT
+Name:
+  C: Den Penthouse Room
+Summary:
+  C: A lean desktop that only runs what you choose
+Description:
+  C: >-
+    <p>Den Penthouse Room is a complete desktop in two small programs. After installing it, choose "Den Penthouse Room" on
+    the login screen. Your present desktop stays installed.</p>
+
+    <ul><li>Six virtual desktops with an overview wall, snapping and Alt+Tab</li><li>Panel, start menu, tray, notifications,
+    clipboard history and screenshots</li><li>Widgets with a bar for every processor core, memory, disk and network speed</li><li>Sound,
+    network, Bluetooth, night light, scaling and several screens</li><li>Themes, fonts, icons and shortcuts of your own, in
+    plain text files</li><li>The shell can restart without closing a single window</li><li>No indexer, no telemetry, nothing
+    started without your say</li></ul>
+Developer:
+  id: io.github.wolf_g88
+  name:
+    C: Wolf Tech
+Categories:
+- System
+Url:
+  homepage: https://github.com/Wolf-G88/Den-Penthouse-Room
+  bugtracker: https://github.com/Wolf-G88/Den-Penthouse-Room/issues
+  vcs-browser: https://github.com/Wolf-G88/Den-Penthouse-Room
+Icon:
+  cached:
+  - name: den-penthouse-room_den-penthouse-room.png
+    width: 64
+    height: 64
+  - name: den-penthouse-room_den-penthouse-room.png
+    width: 128
+    height: 128
+Launchable:
+  desktop-id:
+  - den-room-settings.desktop
+Supports:
+- control: pointing
+- control: keyboard
+Provides:
+  binaries:
+  - den-room
+  - den-room-shell
+Releases:
+- version: 0.1.16
+  type: stable
+  unix-timestamp: 1798070400
+  description:
+    C: >-
+      <p>Choose what the power button, the sleep button and closing the lid do, plugged in and on battery. Downloaded packages
+      open in Discover.</p>
+- version: 0.1.15
+  type: stable
+  unix-timestamp: 1797984000
+  description:
+    C: >-
+      <p>Software centers such as Discover show the program with its own page and logo.</p>
+- version: 0.1.14
+  type: stable
+  unix-timestamp: 1797984000
+  description:
+    C: >-
+      <p>A switch lets the speakers go past 100%, to 150%.</p>
+- version: 0.1.13
+  type: stable
+  unix-timestamp: 1797984000
+  description:
+    C: >-
+      <p>Sizes and numbers in Settings stop at their limits.</p>
+- version: 0.1.12
+  type: stable
+  unix-timestamp: 1797984000
+  description:
+    C: >-
+      <p>Right-click icons on the desktop to cut, copy, paste, rename, open with another program and more, and the trash to
+      empty it.</p>
+- version: 0.1.11
+  type: stable
+  unix-timestamp: 1797984000
+  description:
+    C: >-
+      <p>The Wolf Tech logo on the lock screen, or any picture you choose.</p>
+- version: 0.1.10
+  type: stable
+  unix-timestamp: 1797984000
+  description:
+    C: >-
+      <p>The lock screen says what to do: enter your password, then press Enter.</p>
+- version: 0.1.9
+  type: stable
+  unix-timestamp: 1797984000
+  description:
+    C: >-
+      <p>Speaker and microphone levels stay the same from one login to the next.</p>
+- version: 0.1.8
+  type: stable
+  unix-timestamp: 1797984000
+  description:
+    C: >-
+      <p>Copying something new always replaces what was copied before.</p>
+- version: 0.1.7
+  type: stable
+  unix-timestamp: 1797984000
+  description:
+    C: >-
+      <p>In the window for leaving, the lit button stays the last one pointed at.</p>
+- version: 0.1.6
+  type: stable
+  unix-timestamp: 1797984000
+  description:
+    C: >-
+      <p>Right-click the panel or press Ctrl+Shift+Esc for the task manager. Login without a password also works where another
+      desktop had set it up before.</p>
+- version: 0.1.5
+  type: stable
+  unix-timestamp: 1797984000
+  description:
+    C: >-
+      <p>Windows have a maximize and restore button, full size windows can always be made smaller, and holding a file over
+      a panel button brings that window to the front to drop it on.</p>
+- version: 0.1.4
+  type: stable
+  unix-timestamp: 1797984000
+  description:
+    C: >-
+      <p>Files can be copied and dragged from Den Penthouse into a browser, screenshots ask for name, format and folder, and
+      the icons by the clock collapse behind an arrow.</p>
+- version: 0.1.3
+  type: stable
+  unix-timestamp: 1797897600
+  description:
+    C: >-
+      <p>Every size is yours to set, windows of one program share a button on the panel, and icons by the clock can be hidden
+      behind an arrow or switched off.</p>
+- version: 0.1.2
+  type: stable
+  unix-timestamp: 1797897600
+  description:
+    C: >-
+      <p>Desktop icons, widgets, the panel and the start menu can all be resized with the mouse.</p>
+- version: 0.1.1
+  type: stable
+  unix-timestamp: 1797897600
+  description:
+    C: >-
+      <p>Right size on full HD laptops and 4K screens, and VRChat prints fill the screen as wallpaper.</p>
+- version: 0.1.0
+  type: stable
+  unix-timestamp: 1797897600
+  description:
+    C: >-
+      <p>First version.</p>
+ContentRating:
+  oars-1.1: {}
