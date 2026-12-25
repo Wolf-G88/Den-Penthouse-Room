@@ -44,3 +44,26 @@ Description: lean desktop that only runs what you choose
  widgets, notifications and settings. The shell can restart without closing a
  window. It installs next to other desktops and is chosen on the login screen.
 
+Package: den-penthouse-room
+Architecture: amd64
+Version: 0.1.17
+Priority: optional
+Section: x11
+Maintainer: Wolf Tech <Wolf-G88@users.noreply.github.com>
+Installed-Size: 3428
+Depends: libc6 (>= 2.39), libdrm2, libegl1, libgbm1, libgles2, libinput10, libpixman-1-0, libseat1, libudev1, libwayland-client0 (>= 1.22), libwayland-server0 (>= 1.22), libxcb1, libxcb-composite0, libxcb-ewmh2, libxcb-icccm4, libxcb-render0, libxcb-res0, libxcb-xfixes0, libxkbcommon0, dbus, fonts-noto-core | fonts-dejavu-core
+Recommends: xwayland, den-penthouse, swaylock, wireplumber | pulseaudio-utils, pulseaudio-utils, xdg-utils, libglib2.0-bin, fontconfig, xdg-desktop-portal, xdg-desktop-portal-gtk, xdg-desktop-portal-wlr, libgdk-pixbuf2.0-bin, webp-pixbuf-loader, libavif-gdk-pixbuf, heif-gdk-pixbuf, libheif-plugin-libde265, libjxl-gdk-pixbuf
+Suggests: den-task-manager, network-manager, bluez, power-profiles-daemon, playerctl, foot, papirus-icon-theme
+Filename: pool/den-penthouse-room_0.1.17_amd64.deb
+Size: 1241220
+MD5sum: 924a3ae32393462e6d3d528a5f39af28
+SHA1: ed195b91c82554f162834bca519a3e863069eccb
+SHA256: 5489daae612fbc5e38f75476b3c322843f8d681ed4532e237efbea6c924ca0f6
+SHA512: 4cd143518b5f304fe7f3e99791f0d71ae4ea9bc62f74d6e46d5e8d1fa152a80db8be16a0aff90db9784d0203e2d1d17d05590ec516d4bee4e1274760c0247460
+Homepage: https://github.com/Wolf-G88/Den-Penthouse-Room
+Description: lean desktop that only runs what you choose
+ Den Penthouse Room is a complete Wayland desktop in two small programs: a
+ window manager with six virtual desktops, and a shell with panel, start menu,
+ widgets, notifications and settings. The shell can restart without closing a
+ window. It installs next to other desktops and is chosen on the login screen.
+

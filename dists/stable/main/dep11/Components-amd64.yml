@@ -50,6 +50,13 @@ Provides:
   - den-room
   - den-room-shell
 Releases:
+- version: 0.1.17
+  type: stable
+  unix-timestamp: 1798156800
+  description:
+    C: >-
+      <p>Use any picture as your background: Browse in Settings finds it in any folder, and more kinds of pictures work, such
+      as WebP.</p>
 - version: 0.1.16
   type: stable
   unix-timestamp: 1798070400
