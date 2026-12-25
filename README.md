@@ -4,7 +4,7 @@ A lean desktop for Linux by Wolf Tech, written in Zig. It is made to stand in
 for KDE Plasma: panel, start menu, widgets, notifications, settings, sound,
 network, screens. It starts nothing you did not ask for.
 
-This is version 0.1.16. It is young: please keep your present desktop installed
+This is version 0.1.17. It is young: please keep your present desktop installed
 while you try it. [What each version changed](pkg/changelog).
 
 ## Install
@@ -76,6 +76,8 @@ telemetry and no forced autostart.
 - Every size: icons, labels, panel, tray, widgets, start menu, title bars,
   borders, text, pop-ups. It changes as you set it.
 - Theme, font, icons and wallpaper, each on its own. Three themes are built in.
+- Any picture from any folder as the background: JPEG, PNG, WebP, AVIF, HEIC,
+  JPEG XL, TIFF, SVG, GIF and BMP
 - Settings, shortcuts and themes are plain text. A theme can only set colors; it
   can't run code.
 
