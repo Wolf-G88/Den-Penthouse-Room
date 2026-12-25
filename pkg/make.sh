@@ -48,7 +48,7 @@ Section: x11
 Priority: optional
 Installed-Size: $(du -sk "$r/usr" | cut -f1)
 Depends: libc6 (>= 2.39), libdrm2, libegl1, libgbm1, libgles2, libinput10, libpixman-1-0, libseat1, libudev1, libwayland-client0 (>= 1.22), libwayland-server0 (>= 1.22), libxcb1, libxcb-composite0, libxcb-ewmh2, libxcb-icccm4, libxcb-render0, libxcb-res0, libxcb-xfixes0, libxkbcommon0, dbus, fonts-noto-core | fonts-dejavu-core
-Recommends: xwayland, den-penthouse, swaylock, wireplumber | pulseaudio-utils, pulseaudio-utils, xdg-utils, libglib2.0-bin, fontconfig, xdg-desktop-portal, xdg-desktop-portal-gtk, xdg-desktop-portal-wlr
+Recommends: xwayland, den-penthouse, swaylock, wireplumber | pulseaudio-utils, pulseaudio-utils, xdg-utils, libglib2.0-bin, fontconfig, xdg-desktop-portal, xdg-desktop-portal-gtk, xdg-desktop-portal-wlr, libgdk-pixbuf2.0-bin, webp-pixbuf-loader, libavif-gdk-pixbuf, heif-gdk-pixbuf, libheif-plugin-libde265, libjxl-gdk-pixbuf
 Suggests: den-task-manager, network-manager, bluez, power-profiles-daemon, playerctl, foot, papirus-icon-theme
 Description: lean desktop that only runs what you choose
  Den Penthouse Room is a complete Wayland desktop in two small programs: a

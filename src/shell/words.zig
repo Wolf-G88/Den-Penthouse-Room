@@ -52,6 +52,7 @@ fn picture(p: *wl.Paint, file: []const u8, max_w: i32, max_h: i32) !void {
         const d = try std.fs.cwd().readFileAlloc(gpa, file, 64 << 20);
         defer gpa.free(d);
         if (ph_image_info(d.ptr, @intCast(d.len), &iw, &ih) == 0 or iw < 1 or ih < 1) return;
+        if (@import("pict.zig").turn(d) >= 5) std.mem.swap(c_int, &iw, &ih);
     }
     if (max_w < 100) return;
     const k = @min(p.s * @as(f32, @floatFromInt(max_w)) / @as(f32, @floatFromInt(iw)), p.s * @as(f32, @floatFromInt(max_h)) / @as(f32, @floatFromInt(ih)));
@@ -61,7 +62,7 @@ fn picture(p: *wl.Paint, file: []const u8, max_w: i32, max_h: i32) !void {
     const px = try gpa.alloc(u32, @intCast(w * h));
     defer gpa.free(px);
     var cv = gfx.Canvas.init(px, w, h);
-    if (!@import("desk.zig").wallpaper(&cv, file, .fill)) return;
+    if (!@import("desk.zig").wallpaper(&cv, file, .fill, .whole)) return;
     for (px) |*v| v.* |= 0xff000000;
     p.cv.image(if (look.cfg.s.apps_lock_place == .right) p.cv.w - w else @divTrunc(p.cv.w - w, 2), @divTrunc(p.cv.h - h, 2), w, h, px);
 }

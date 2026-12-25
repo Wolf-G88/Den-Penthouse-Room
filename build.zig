@@ -1,6 +1,6 @@
 const std = @import("std");
 
-pub const version = "0.1.16";
+pub const version = "0.1.17";
 
 pub fn build(b: *std.Build) void {
     // Baseline x86-64 and the C library of Ubuntu 24.04, so one build runs on

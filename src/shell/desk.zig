@@ -5,6 +5,7 @@ const std = @import("std");
 const wl = @import("wl.zig");
 const c = wl.c;
 const look = @import("look.zig");
+const pict = @import("pict.zig");
 const room = @import("room.zig");
 const run = @import("run.zig");
 const sys = @import("sys.zig");
@@ -71,8 +72,6 @@ pub fn openDir(p: []const u8) void {
 
 // Wallpaper
 
-extern fn ph_image(d: [*]const u8, n: c_int, w: *c_int, h: *c_int) ?[*]u8;
-extern fn ph_free(p: ?*anyopaque) void;
 
 var walls: std.ArrayList(*Surf) = .empty;
 const wall_do: wl.Do = .{ .draw = drawWall, .press = pressWall, .closed = goneWall };
@@ -95,19 +94,28 @@ pub fn screens() void {
     place();
 }
 fn drawWall(_: *Surf, p: *Paint) void {
-    if (!wallpaper(&p.cv, look.cfg.s.wallpaper, look.cfg.s.wallpaper_mode)) look.scene(&p.cv);
+    const s = &look.cfg.s;
+    if (wallpaper(&p.cv, s.wallpaper, s.wallpaper_mode, .whole)) return;
+    look.scene(&p.cv);
+    _ = pict.convert(s.wallpaper, .whole, onPicture, 0);
+}
+fn onPicture(ok: bool, _: usize) void {
+    if (ok) for (walls.items) |s| s.redraw();
 }
 /// Draws a picture over a whole canvas. False when it can't be read.
-pub fn wallpaper(cv: *gfx.Canvas, name: []const u8, mode: conf.Fill) bool {
-    if (name.len == 0) return false;
-    const f = std.fs.cwd().openFile(name, .{}) catch return false;
-    defer f.close();
-    const t = f.readToEndAlloc(gpa, 128 << 20) catch return false;
-    defer gpa.free(t);
-    var iw: c_int = 0;
-    var ih: c_int = 0;
-    const px = ph_image(t.ptr, @intCast(t.len), &iw, &ih) orelse return false;
-    defer ph_free(px);
+pub fn wallpaper(cv: *gfx.Canvas, name: []const u8, mode: conf.Fill, size: pict.Size) bool {
+    const pic = pict.load(name, size) orelse return false;
+    defer pic.free();
+    const px = pic.px;
+    const iw = pic.w;
+    const ih = pic.h;
+    // Behind the parts of a picture that can be seen through.
+    const back = [3]u32{ look.th.scene_bottom >> 16 & 255, look.th.scene_bottom >> 8 & 255, look.th.scene_bottom & 255 };
+    for (0..@as(usize, @intCast(iw)) * @as(usize, @intCast(ih))) |i| {
+        const q = px[i * 4 ..][0..4];
+        if (q[3] == 255) continue;
+        for (q[0..3], back) |*v, u| v.* = @intCast((@as(u32, v.*) * q[3] + u * (255 - @as(u32, q[3]))) / 255);
+    }
     const W: f32 = @floatFromInt(cv.w);
     const H: f32 = @floatFromInt(cv.h);
     // A picture that is meant to fill the screen does so without its paper frame.

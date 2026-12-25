@@ -1,3 +1,14 @@
+den-penthouse-room (0.1.17) unstable; urgency=low
+
+  * Settings, Look, Wallpaper has a Browse button that finds a picture in any
+    folder. A typed path may start with ~ or file://.
+  * WebP, AVIF, HEIC, JPEG XL, TIFF and SVG pictures work too, with the
+    picture programs that are installed. The file itself is never changed.
+  * Photos from phones stand the right way up.
+  * Settings says so when a file can't be shown, and keeps the old background.
+
+ -- Wolf Tech <Wolf-G88@users.noreply.github.com>  Fri, 25 Dec 2026 00:40:00 -0600
+
 den-penthouse-room (0.1.16) unstable; urgency=low
 
   * Settings has a Power page: what the power button, the sleep button and

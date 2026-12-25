@@ -38,6 +38,11 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.17" date="2026-12-25">
+      <description>
+        <p>Use any picture as your background: Browse in Settings finds it in any folder, and more kinds of pictures work, such as WebP.</p>
+      </description>
+    </release>
     <release version="0.1.16" date="2026-12-24">
       <description>
         <p>Choose what the power button, the sleep button and closing the lid do, plugged in and on battery. Downloaded packages open in Discover.</p>

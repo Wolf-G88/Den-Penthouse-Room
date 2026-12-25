@@ -8,6 +8,8 @@ const room = @import("room.zig");
 const run = @import("run.zig");
 const pop = @import("pop.zig");
 const desk = @import("desk.zig");
+const pict = @import("pict.zig");
+const pick = @import("pick.zig");
 const main = @import("main.zig");
 const common = @import("common");
 const conf = common.conf;
@@ -323,9 +325,18 @@ const pages = struct {
         if (lk.why.items.len > 0) note(lk.why.items);
         note("Make your own under Colours, or drop a .theme file into ~/.config/den-room/themes. Every theme is checked first: it can only hold colours, and text has to stay readable.");
         heading("Wallpaper");
+        label("Your own picture");
+        x = CX;
+        chip(&x, CX, "Browse...", false, .{ .call = .{ .f = browse, .arg = 0 } });
+        if (s.wallpaper.len > 0) chip(&x, CX, "No picture", false, .{ .set = .{ "wallpaper", "" } });
+        Y += 40;
+        field("Where it is", "wallpaper", s.wallpaper, "The theme's own scene. Browse, or type a path", setWall);
         choice("How it fits", "wallpaper.mode", @tagName(s.wallpaper_mode), &.{ .{ "Fill", "fill" }, .{ "Fit", "fit" }, .{ "Center", "center" }, .{ "Tile", "tile" } });
-        field("Picture file", "wallpaper", s.wallpaper, "A PNG or JPEG, or empty for the theme's own scene", setField);
         if (walls == null) findWalls();
+        if (s.wallpaper.len > 0) {
+            keepWall(s.wallpaper);
+            if (std.fs.cwd().access(s.wallpaper, .{})) |_| {} else |_| note("This picture is not there any more, so the desktop shows the theme's own scene.");
+        }
         const tw = 156;
         const per = @max(1, @divTrunc(R() - X + 10, tw + 10));
         const n = walls.?.len + 1;
@@ -333,7 +344,7 @@ const pages = struct {
             const k: i32 = @intCast(i);
             const r: gfx.Rect = .{ .x = X + @mod(k, per) * (tw + 10), .y = Y + @divTrunc(k, per) * 98, .w = tw, .h = 88 };
             const path = if (i == 0) "" else walls.?[i - 1].path;
-            acts.append(A(), .{ .set = .{ "wallpaper", path } }) catch continue;
+            acts.append(A(), .{ .call = .{ .f = pickWall, .arg = i } }) catch continue;
             if (r.y > P.h or r.y + r.h < 0) continue;
             const hot = S.hit(r, 2, acts.items.len - 1);
             const on = std.mem.eql(u8, path, s.wallpaper);
@@ -353,7 +364,7 @@ const pages = struct {
             }
         }
         Y += @divTrunc(@as(i32, @intCast(n)) + per - 1, per) * 98;
-        if (walls.?.len == 0) note("Put pictures in your Pictures folder and they show up here.");
+        note("Pictures from your Pictures folder show up here by themselves. Browse finds them anywhere else.");
     }
     pub fn colours() void {
         heading("Your own colours");
@@ -852,25 +863,25 @@ fn iconThemes(cursors: bool) []const []const u8 {
 }
 const Pic = struct { w: i32, h: i32, px: []u32 };
 const Wall = struct { path: []const u8, px: ?Pic = null };
-var walls: ?[]Wall = null;
+var walls: ?[]*Wall = null;
 var scene_thumb: ?Pic = null;
 var wanted: ?struct { i: usize, w: i32, h: i32 } = null;
 fn findWalls() void {
     const a = keepers.allocator();
-    var o: std.ArrayList(Wall) = .empty;
+    var o: std.ArrayList(*Wall) = .empty;
     const home = std.posix.getenv("HOME") orelse "/";
     const dirs = [_][]const u8{ desk.userDir("PICTURES"), std.fs.path.join(a, &.{ home, ".local/share/wallpapers" }) catch "", "/usr/share/backgrounds", "/usr/share/wallpapers" };
     for (dirs) |d| pictures(a, &o, d, 4);
     walls = o.items;
 }
-fn pictures(a: std.mem.Allocator, o: *std.ArrayList(Wall), dir: []const u8, depth: u8) void {
+fn pictures(a: std.mem.Allocator, o: *std.ArrayList(*Wall), dir: []const u8, depth: u8) void {
     var d = std.fs.cwd().openDir(dir, .{ .iterate = true }) catch return;
     defer d.close();
     var it = d.iterate();
     // Plasma keeps one picture in many sizes; one of each is enough.
     const one = std.mem.endsWith(u8, dir, "contents/images");
     while (it.next() catch null) |e| {
-        if (o.items.len >= 80) return;
+        if (o.items.len >= 500) return;
         if (e.name[0] == '.' or std.mem.eql(u8, e.name, "Screenshots") or std.mem.eql(u8, e.name, "images_dark")) continue;
         const p = std.fs.path.join(a, &.{ dir, e.name }) catch return;
         if (e.kind == .directory) {
@@ -878,24 +889,92 @@ fn pictures(a: std.mem.Allocator, o: *std.ArrayList(Wall), dir: []const u8, dept
             continue;
         }
         const x = std.fs.path.extension(e.name);
-        const ok = for ([_][]const u8{ ".jpg", ".jpeg", ".png" }) |w| {
-            if (std.ascii.eqlIgnoreCase(x, w)) break true;
+        const ok = for (pick.kinds) |w| {
+            if (!std.mem.eql(u8, w, ".svg") and std.ascii.eqlIgnoreCase(x, w)) break true;
         } else false;
         if (!ok or std.mem.startsWith(u8, e.name, "screenshot.")) continue;
-        o.append(a, .{ .path = p }) catch return;
+        o.append(a, wall(a, p) orelse return) catch return;
         if (one) return;
     }
+}
+fn wall(a: std.mem.Allocator, path: []const u8) ?*Wall {
+    const w = a.create(Wall) catch return null;
+    w.* = .{ .path = path };
+    return w;
+}
+/// Puts the picture in use first when it is from somewhere else.
+fn keepWall(path: []const u8) void {
+    for (walls.?) |w| if (std.mem.eql(u8, w.path, path)) return;
+    const a = keepers.allocator();
+    const o = a.alloc(*Wall, walls.?.len + 1) catch return;
+    @memcpy(o[1..], walls.?);
+    o[0] = wall(a, a.dupe(u8, path) catch return) orelse return;
+    walls = o;
 }
 fn thumb(_: usize) void {
     const q = wanted orelse return;
     wanted = null;
+    defer redraw();
+    if (q.i > walls.?.len) return;
     const px = keepers.allocator().alloc(u32, @intCast(q.w * q.h)) catch return;
     @memset(px, look.th.raised);
     var cv = gfx.Canvas.init(px, q.w, q.h);
-    if (q.i == 0) look.scene(&cv) else _ = desk.wallpaper(&cv, walls.?[q.i - 1].path, .fill);
+    if (q.i == 0) look.scene(&cv) else {
+        const w = walls.?[q.i - 1];
+        // Drawn again once there is a copy that can be read.
+        if (!desk.wallpaper(&cv, w.path, .fill, .small)) _ = pict.convert(w.path, .small, onThumb, @intFromPtr(w));
+    }
     for (px) |*p| p.* |= 0xff000000;
     const slot = if (q.i == 0) &scene_thumb else &walls.?[q.i - 1].px;
     slot.* = .{ .w = q.w, .h = q.h, .px = px };
+}
+fn onThumb(ok: bool, p: usize) void {
+    const w: *Wall = @ptrFromInt(p);
+    if (ok) w.px = null;
+    redraw();
+}
+fn browse(_: usize) void {
+    said = "";
+    const cur = look.cfg.s.wallpaper;
+    pick.picture(if (cur.len > 0) std.fs.path.dirname(cur) orelse "" else desk.userDir("PICTURES"), onPicked);
+}
+fn onPicked(path: ?[]const u8, why: []const u8) void {
+    if (path) |p| setWall("", p) else if (why.len > 0) say("{s}", .{why});
+    redraw();
+}
+fn pickWall(i: usize) void {
+    setWall("", if (i == 0) "" else walls.?[i - 1].path);
+}
+/// The picture that is being tried out, until it is known that it can be shown.
+var trying: []const u8 = "";
+fn setWall(_: []const u8, typed: []const u8) void {
+    said = "";
+    trying = "";
+    const p = pict.plain(keepers.allocator(), typed);
+    if (std.mem.eql(u8, p, look.cfg.s.wallpaper)) return;
+    if (p.len == 0) return main.save("wallpaper", "");
+    if (p[0] != '/') return say("Type the whole path, like /home/you/Pictures/photo.jpg, or use Browse.", .{});
+    // Settings are kept one to a line, without spaces around them.
+    if (std.mem.indexOfAny(u8, p, "\n\r") != null or std.mem.trim(u8, p, " \t").len != p.len) return say("This file's name starts or ends with a space. Rename it and try again.", .{});
+    const st = std.fs.cwd().statFile(p) catch |e| return say("{s}", .{if (e == error.AccessDenied) "You are not allowed to open this file." else "There is no file at this place."});
+    if (st.kind == .directory) return say("This is a folder. Choose a picture in it.", .{});
+    if (pict.load(p, .small)) |pic| {
+        pic.free();
+        return main.save("wallpaper", p);
+    }
+    trying = keepers.allocator().dupe(u8, p) catch return;
+    if (!pict.convert(p, .small, onTried, @intFromPtr(trying.ptr))) return unreadable();
+    say("Reading the picture...", .{});
+}
+fn unreadable() void {
+    say("This file can't be shown as a picture. The background stays as it was.", .{});
+}
+fn onTried(ok: bool, p: usize) void {
+    // Something else was chosen in the meantime.
+    if (trying.len == 0 or @intFromPtr(trying.ptr) != p) return;
+    said = "";
+    if (ok) main.save("wallpaper", trying) else unreadable();
+    trying = "";
     redraw();
 }
 
