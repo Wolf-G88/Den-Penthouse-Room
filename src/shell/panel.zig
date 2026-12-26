@@ -643,6 +643,17 @@ fn click(s: *Surf, id: u32, arg: usize, b: u32) void {
 fn partOf(id: u32) ?usize {
     return partNo(std.enums.tagName(Id, @enumFromInt(id)) orelse return null);
 }
+/// A right click that came to the sheet behind an open menu.
+pub fn through(o: *wl.Out, x: f32, y0: f32) void {
+    const y = y0 - @as(f32, @floatFromInt(if (top()) 0 else desk.sizeOf(o)[1] - height()));
+    if (y < 0 or y >= @as(f32, @floatFromInt(height()))) return;
+    for (bars.items) |s| if (s.o.out == o) {
+        wl.mouse_x = x;
+        wl.mouse_y = y;
+        if (s.at(x, y)) |h| act(s, h.id, h.arg, c.BTN_RIGHT) else press(s, c.BTN_RIGHT, x, y);
+        return;
+    };
+}
 fn press(s: *Surf, b: u32, x: f32, _: f32) void {
     here = s.o.out.?.name;
     if (b == c.BTN_RIGHT) more.own(s, @intFromFloat(x), "", 0);
