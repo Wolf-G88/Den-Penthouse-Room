@@ -267,6 +267,10 @@ var side: i32 = 0;
 fn sideRow(h: i32) i32 {
     return std.math.clamp(@divTrunc(h - 24, @as(i32, names.len)), 32, 42);
 }
+pub fn show(p: []const u8) void {
+    finish();
+    go(std.meta.stringToEnum(Page, p) orelse return);
+}
 fn go(p: Page) void {
     page = p;
     scroll = 0;

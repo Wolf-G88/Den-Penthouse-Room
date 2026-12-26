@@ -96,8 +96,8 @@ fn stars(p: *wl.Paint, t: f32) void {
         const x0 = at(s.x, @max(0.02, z) + 0.012, w / 2, wide);
         const y0 = at(s.y, @max(0.02, z) + 0.012, h / 2, wide);
         const near = 1 - z;
-        const col = mix(0, if (i % 9 == 0) look.th.alert_shine else if (i % 3 == 0) look.th.accent else 0xffffff, near * near * 1.3);
-        thin(p, x0, y0, x, y, 0.8 + near * 1.8, col);
+        const col = mix(0, if (i % 9 == 0) look.th.alert_shine else if (i % 3 == 0) look.th.accent else 0xffffff, @min(1, near * near * 2.4));
+        thin(p, x0, y0, x, y, 1 + near * 2.4, col);
     }
 }
 /// Back and forth between 0 and 1.

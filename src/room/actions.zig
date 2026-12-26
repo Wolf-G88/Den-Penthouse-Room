@@ -76,7 +76,7 @@ pub fn tryRun(line: []const u8) bool {
         S.spawn(cmd);
         return true;
     }
-    const act = std.meta.stringToEnum(enum { files, terminal, tasks, close, minimize, maximize, fullscreen, snap, desktop, send, overview, @"switch", @"switch-back", @"show-desktop", night, @"screens-off", lock, @"restart-shell", reload, logout, @"focus-next", menu, settings, screenshot, clipboard, volume, microphone, brightness, media, power, @"window-menu", @"resize-widget", restart, @"shut-down", stay, @"leave-anyway", saver, launch, layout, @"try-screen", @"keep-screen", @"undo-screen", @"catch-keys", magnify, sticky }, verb) orelse return false;
+    const act = std.meta.stringToEnum(enum { files, terminal, tasks, close, minimize, maximize, fullscreen, snap, desktop, send, overview, @"switch", @"switch-back", @"show-desktop", night, @"screens-off", lock, @"restart-shell", reload, logout, @"focus-next", menu, settings, screenshot, clipboard, volume, microphone, brightness, media, power, @"window-menu", @"resize-widget", restart, @"shut-down", stay, @"leave-anyway", saver, launch, layout, @"try-screen", @"keep-screen", @"undo-screen", @"catch-keys", magnify, sticky, @"settings-page" }, verb) orelse return false;
     if (overview.active()) switch (act) {
         .overview, .@"switch", .@"switch-back" => {},
         else => overview.close(),
@@ -147,7 +147,7 @@ pub fn tryRun(line: []const u8) bool {
             S.cfg.s.keyboard_sticky = on;
         },
         // The rest is drawn by the shell.
-        .menu, .settings, .screenshot, .clipboard, .volume, .microphone, .brightness, .media, .power, .@"window-menu", .@"resize-widget", .launch => {
+        .menu, .settings, .screenshot, .clipboard, .volume, .microphone, .brightness, .media, .power, .@"window-menu", .@"resize-widget", .launch, .@"settings-page" => {
             var b: [300]u8 = undefined;
             if (act == .screenshot and eql(u8, arg, "window")) {
                 const v = f orelse return true;

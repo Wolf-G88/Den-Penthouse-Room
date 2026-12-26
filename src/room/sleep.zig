@@ -28,7 +28,7 @@ fn connect() !void {
 var source: ?*c.wl_event_source = null;
 fn hold() !void {
     if (ours >= 0) return;
-    var b: [300]u8 = undefined;
+    var b: [1024]u8 = undefined;
     var fixed = std.heap.FixedBufferAllocator.init(&b);
     var w: dbus.Writer = .{ .a = fixed.allocator() };
     try w.b.ensureTotalCapacity(w.a, 200);

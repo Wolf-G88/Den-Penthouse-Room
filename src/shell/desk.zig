@@ -420,6 +420,10 @@ const Thing = struct {
     sent: [2]i32 = .{ 0, 0 },
     flying: bool = false,
     down: ?[2]f32 = null,
+    /// The mouse while a move is on its way, and whether it let go by then.
+    /// Only the last place counts, and only once the move has landed.
+    late: ?[2]f32 = null,
+    let_go: bool = false,
     /// Where it was before it was dragged.
     from: [2]i32 = .{ 0, 0 },
     sel: bool = false,
@@ -450,7 +454,15 @@ fn onLanded(d: ?*anyopaque, cb: ?*c.wl_callback, _: u32) callconv(.c) void {
         t.flying = false;
         t.x = t.sent[0];
         t.y = t.sent[1];
-        t.go();
+        const s = t.surf.?;
+        if (t.late) |p| {
+            t.late = null;
+            moveThing(s, p[0], p[1]);
+        } else t.go();
+        if (t.let_go) {
+            t.let_go = false;
+            letThing(s, c.BTN_LEFT, 0, 0);
+        }
         return;
     };
 }
@@ -812,6 +824,10 @@ fn pressThing(s: *Surf, b: u32, x: f32, y: f32) void {
 fn moveThing(s: *Surf, x: f32, y: f32) void {
     const t = s.ctx(Thing);
     const d = t.down orelse return;
+    if (t.flying and t.kind == .icon) {
+        t.late = .{ x, y };
+        return;
+    }
     if (!t.dragged and @abs(x - d[0]) + @abs(y - d[1]) < 6) return;
     if (!t.dragged) for (things.items) |q| {
         q.from = q.want;
@@ -831,7 +847,12 @@ fn moveThing(s: *Surf, x: f32, y: f32) void {
 fn letThing(s: *Surf, b: u32, _: f32, _: f32) void {
     const t = s.ctx(Thing);
     if (b != c.BTN_LEFT or t.down == null) return;
+    if (t.flying and t.kind == .icon) {
+        t.let_go = true;
+        return;
+    }
     t.down = null;
+    t.late = null;
     if (t.dragged) {
         if (target) |q| {
             aim(null);
@@ -857,6 +878,7 @@ fn letThing(s: *Surf, b: u32, _: f32, _: f32) void {
     } else t.clicked = now;
 }
 fn leaveThing(s: *Surf) void {
+    if (s.ctx(Thing).let_go) return;
     s.ctx(Thing).down = null;
     aim(null);
 }

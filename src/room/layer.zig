@@ -29,6 +29,10 @@ pub const Layer = struct {
             const before = o.work;
             arrange(o);
             if (!std.meta.eql(before, o.work)) view.rearrange();
+            // An icon that moved under a held button is told where the mouse
+            // is on it now, or a quick drag ends in the wrong place.
+            if (S.seat.pointer_state.button_count > 0 and S.seat.pointer_state.focused_surface == y.ls.surface and
+                std.mem.eql(u8, C.str(y.ls.namespace), "den-room-icon")) input.refreshPointer();
             if (y.ls.surface.*.mapped) input.layerFocus(y);
         } else if (y.late) arrange(o);
     }

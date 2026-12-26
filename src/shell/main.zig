@@ -84,6 +84,11 @@ pub fn save(key: []const u8, value: []const u8) void {
 }
 /// Opens the settings window, a program of its own so it costs nothing until then.
 pub fn settings(page: []const u8) void {
+    // One window is enough: the open one goes to that page.
+    for (room.st.windows.items) |w| if (std.mem.eql(u8, w.app, "den-room-settings")) {
+        if (page.len > 0) room.send("do settings-page {s}", .{page});
+        return room.send("focus {d}", .{w.id});
+    };
     var b: [300]u8 = undefined;
     run.spawn(std.fmt.bufPrint(&b, "exec {s} settings {s}", .{ posix.getenv("DEN_ROOM_SHELL") orelse "den-room-shell", page }) catch return);
 }
@@ -219,7 +224,11 @@ fn onAt(name: []const u8) void {
     };
 }
 fn onDo(line: []const u8) void {
-    if (settings_only) return if (std.mem.startsWith(u8, line, "caught ")) set.caught(line[7..]);
+    if (settings_only) {
+        if (std.mem.startsWith(u8, line, "caught ")) set.caught(line[7..]);
+        if (std.mem.startsWith(u8, line, "settings-page ")) set.show(line[14..]);
+        return;
+    }
     var it = std.mem.tokenizeScalar(u8, line, ' ');
     const verb = it.next() orelse return;
     const rest = std.mem.trim(u8, line[verb.len..], " ");

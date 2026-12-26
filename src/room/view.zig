@@ -33,6 +33,8 @@ pub const View = struct {
     edge: *c.wlr_scene_rect,
     lines: [4]*c.wlr_scene_rect,
     box: Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
+    /// Its size before a smaller screen, and the one it got there.
+    shrunk: [2]S.Box = std.mem.zeroes([2]S.Box),
     /// Where to go back to from snapped, maximized or fullscreen.
     saved: Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
     place: Place = .free,
@@ -537,14 +539,20 @@ pub const View = struct {
         if (!v.mapped or v.loose()) return;
         const o = v.output() orelse return;
         const t = v.barH();
-        const w = @min(v.box.width, o.work.width);
-        const h = @min(v.box.height, o.work.height - t);
-        if (w < 100 or h < 60 or (w == v.box.width and h == v.box.height)) return;
-        v.box.width = w;
-        v.box.height = h;
-        v.box.x = std.math.clamp(v.box.x, o.work.x, o.work.x + o.work.width - w);
-        v.box.y = std.math.clamp(v.box.y, o.work.y + t, o.work.y + o.work.height - h);
-        v.setBox(v.box);
+        // Not touched since: it grows back when there is room again.
+        const again = v.shrunk[1].width > 0 and std.meta.eql(v.shrunk[1], v.box);
+        const from = if (again) v.shrunk[0] else v.box;
+        var to = from;
+        to.width = @min(from.width, o.work.width);
+        to.height = @min(from.height, o.work.height - t);
+        if (to.width < 100 or to.height < 60) return;
+        if (to.width != from.width or to.height != from.height) {
+            to.x = std.math.clamp(from.x, o.work.x, o.work.x + o.work.width - to.width);
+            to.y = std.math.clamp(from.y, o.work.y + t, o.work.y + o.work.height - to.height);
+        }
+        if (std.meta.eql(to, v.box)) return;
+        v.setBox(to);
+        v.shrunk = if (std.meta.eql(to, from)) std.mem.zeroes([2]S.Box) else .{ from, v.box };
     }
     /// New windows open in the middle, stepping down and right when that
     /// spot is taken. X11 programs that remember a place get it.

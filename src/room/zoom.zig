@@ -28,6 +28,9 @@ pub fn active() bool {
 }
 fn again(o: *Output) void {
     c.wlr_damage_ring_add_whole(&o.so.damage_ring);
+    // What is drawn, and what the screen is told has changed, are kept apart.
+    const told = &o.so.WLR_PRIVATE.pending_commit_damage;
+    _ = c.pixman_region32_union_rect(told, told, 0, 0, @intCast(o.out.width), @intCast(o.out.height));
     c.wlr_output_update_needs_frame(o.out);
 }
 /// The mouse moved, or the size changed.
