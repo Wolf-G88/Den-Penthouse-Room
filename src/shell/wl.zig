@@ -20,6 +20,8 @@ pub const c = @cImport({
     @cInclude("cursor-shape-v1-client-protocol.h");
     @cInclude("wlr-screencopy-unstable-v1-client-protocol.h");
     @cInclude("wlr-data-control-unstable-v1-client-protocol.h");
+    @cInclude("wlr-virtual-pointer-unstable-v1-client-protocol.h");
+    @cInclude("virtual-keyboard-unstable-v1-client-protocol.h");
     @cInclude("xkbcommon/xkbcommon.h");
     @cInclude("xkbcommon/xkbcommon-keysyms.h");
     @cInclude("linux/input-event-codes.h");
@@ -37,6 +39,8 @@ var shapes: ?*c.wp_cursor_shape_manager_v1 = null;
 var shape_dev: ?*c.wp_cursor_shape_device_v1 = null;
 pub var screencopy: ?*c.zwlr_screencopy_manager_v1 = null;
 pub var data_control: ?*c.zwlr_data_control_manager_v1 = null;
+pub var hand_mouse: ?*c.zwlr_virtual_pointer_manager_v1 = null;
+pub var hand_keys: ?*c.zwp_virtual_keyboard_manager_v1 = null;
 pub var seat: ?*c.wl_seat = null;
 var pointer: ?*c.wl_pointer = null;
 var keyboard: ?*c.wl_keyboard = null;
@@ -848,7 +852,9 @@ pub fn dragFiles(uris: []const u8) bool {
 // Keyboard
 
 var xkb: ?*c.xkb_context = null;
-var keymap: ?*c.xkb_keymap = null;
+/// The keys as the window manager has them, and how often they changed.
+pub var keymaps: u32 = 0;
+pub var keymap: ?*c.xkb_keymap = null;
 var kstate: ?*c.xkb_state = null;
 var rate: i32 = 30;
 var delay: i32 = 350;
@@ -865,6 +871,7 @@ fn onKeymap(_: ?*anyopaque, _: ?*c.wl_keyboard, _: u32, fd: i32, size: u32) call
     if (keymap) |o| c.xkb_keymap_unref(o);
     if (kstate) |o| c.xkb_state_unref(o);
     keymap = k;
+    keymaps +%= 1;
     kstate = c.xkb_state_new(k);
 }
 fn onKeyEnter(_: ?*anyopaque, _: ?*c.wl_keyboard, serial: u32, sf: ?*c.wl_surface, _: ?*c.wl_array) callconv(.c) void {
@@ -967,7 +974,7 @@ fn onGlobal(_: ?*anyopaque, r: ?*c.wl_registry, id: u32, iface: [*c]const u8, ve
     if (eq(u8, n, "wl_compositor")) compositor = bind(c.wl_compositor, r, id, &c.wl_compositor_interface, @min(ver, 5)) else if (eq(u8, n, "wl_shm")) shm = bind(c.wl_shm, r, id, &c.wl_shm_interface, 1) else if (eq(u8, n, "zwlr_layer_shell_v1")) layer_shell = bind(c.zwlr_layer_shell_v1, r, id, &c.zwlr_layer_shell_v1_interface, @min(ver, 4)) else if (eq(u8, n, "xdg_wm_base")) {
         wm = bind(c.xdg_wm_base, r, id, &c.xdg_wm_base_interface, @min(ver, 5));
         _ = c.xdg_wm_base_add_listener(wm, &wm_listener, null);
-    } else if (eq(u8, n, "zxdg_decoration_manager_v1")) deco = bind(c.zxdg_decoration_manager_v1, r, id, &c.zxdg_decoration_manager_v1_interface, 1) else if (eq(u8, n, "wp_viewporter")) viewporter = bind(c.wp_viewporter, r, id, &c.wp_viewporter_interface, 1) else if (eq(u8, n, "wp_fractional_scale_manager_v1")) fractional = bind(c.wp_fractional_scale_manager_v1, r, id, &c.wp_fractional_scale_manager_v1_interface, 1) else if (eq(u8, n, "wp_cursor_shape_manager_v1")) shapes = bind(c.wp_cursor_shape_manager_v1, r, id, &c.wp_cursor_shape_manager_v1_interface, 1) else if (eq(u8, n, "zwlr_screencopy_manager_v1")) screencopy = bind(c.zwlr_screencopy_manager_v1, r, id, &c.zwlr_screencopy_manager_v1_interface, @min(ver, 1)) else if (eq(u8, n, "zwlr_data_control_manager_v1")) data_control = bind(c.zwlr_data_control_manager_v1, r, id, &c.zwlr_data_control_manager_v1_interface, 1) else if (eq(u8, n, "wl_data_device_manager")) data_devices = bind(c.wl_data_device_manager, r, id, &c.wl_data_device_manager_interface, @min(ver, 3)) else if (eq(u8, n, "wl_seat") and seat == null) {
+    } else if (eq(u8, n, "zxdg_decoration_manager_v1")) deco = bind(c.zxdg_decoration_manager_v1, r, id, &c.zxdg_decoration_manager_v1_interface, 1) else if (eq(u8, n, "wp_viewporter")) viewporter = bind(c.wp_viewporter, r, id, &c.wp_viewporter_interface, 1) else if (eq(u8, n, "wp_fractional_scale_manager_v1")) fractional = bind(c.wp_fractional_scale_manager_v1, r, id, &c.wp_fractional_scale_manager_v1_interface, 1) else if (eq(u8, n, "wp_cursor_shape_manager_v1")) shapes = bind(c.wp_cursor_shape_manager_v1, r, id, &c.wp_cursor_shape_manager_v1_interface, 1) else if (eq(u8, n, "zwlr_screencopy_manager_v1")) screencopy = bind(c.zwlr_screencopy_manager_v1, r, id, &c.zwlr_screencopy_manager_v1_interface, @min(ver, 1)) else if (eq(u8, n, "zwlr_data_control_manager_v1")) data_control = bind(c.zwlr_data_control_manager_v1, r, id, &c.zwlr_data_control_manager_v1_interface, 1) else if (eq(u8, n, "zwlr_virtual_pointer_manager_v1")) hand_mouse = bind(c.zwlr_virtual_pointer_manager_v1, r, id, &c.zwlr_virtual_pointer_manager_v1_interface, 1) else if (eq(u8, n, "zwp_virtual_keyboard_manager_v1")) hand_keys = bind(c.zwp_virtual_keyboard_manager_v1, r, id, &c.zwp_virtual_keyboard_manager_v1_interface, 1) else if (eq(u8, n, "wl_data_device_manager")) data_devices = bind(c.wl_data_device_manager, r, id, &c.wl_data_device_manager_interface, @min(ver, 3)) else if (eq(u8, n, "wl_seat") and seat == null) {
         seat = bind(c.wl_seat, r, id, &c.wl_seat_interface, @min(ver, 7));
     } else if (eq(u8, n, "wl_output")) {
         const o = gpa.create(Out) catch return;

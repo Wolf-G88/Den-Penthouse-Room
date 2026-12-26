@@ -24,14 +24,14 @@ const gpa = std.heap.c_allocator;
 
 pub var gone = false;
 var win: *Surf = undefined;
-const Page = enum { look, sizes, desktop, panel, fonts, colours, screens, input, shortcuts, defaults, startup, programs, access, ai, power, login, about };
+const Page = enum { look, sizes, desktop, panel, fonts, colours, screens, input, shortcuts, defaults, startup, programs, access, ai, remote, power, login, about };
 const names = [_]struct { Page, []const u8, look.Sign }{
     .{ .look, "Look", .paw },            .{ .sizes, "Sizes", .screen },
     .{ .colours, "Colors", .moon },   .{ .fonts, "Fonts and icons", .clipboard },
     .{ .desktop, "Desktop", .screen },   .{ .panel, "Panel", .terminal },   .{ .screens, "Screens", .screen },
     .{ .input, "Keyboard, mouse", .mic }, .{ .shortcuts, "Shortcuts", .gear }, .{ .defaults, "Default programs", .globe },
     .{ .startup, "Startup", .restart },   .{ .programs, "Other programs", .terminal }, .{ .access, "Accessibility", .speaker },
-    .{ .ai, "AI usage", .pulse },
+    .{ .ai, "AI usage", .pulse },             .{ .remote, "Remote control", .globe },
     .{ .power, "Power", .power },         .{ .login, "Login", .lock },         .{ .about, "About", .bell },
 };
 var page: Page = .look;
@@ -714,6 +714,9 @@ const pages = struct {
     }
     pub fn startup() void {
         more.startup();
+    }
+    pub fn remote() void {
+        more.remote();
     }
     pub fn access() void {
         more.access();

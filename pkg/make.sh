@@ -15,6 +15,8 @@ install -Dm 644 pkg/den-room-settings.desktop "$r/usr/share/applications/den-roo
 install -Dm 644 pkg/denroom-mimeapps.list "$r/usr/share/applications/denroom-mimeapps.list"
 install -Dm 644 pkg/wolf-tech.jpg "$r/usr/share/den-room/wolf-tech.jpg"
 install -Dm 644 pkg/denroom-portals.conf "$r/usr/share/xdg-desktop-portal/denroom-portals.conf"
+install -Dm 644 pkg/denroom.portal "$r/usr/share/xdg-desktop-portal/portals/denroom.portal"
+install -Dm 644 pkg/denroom-portal-wlr "$r/etc/xdg/xdg-desktop-portal-wlr/DenRoom"
 install -Dm 644 pkg/90_den-room.gschema.override "$r/usr/share/glib-2.0/schemas/90_den-room.gschema.override"
 m=io.github.wolf_g88.denroom.metainfo.xml
 grep -q "version=\"$v\"" "pkg/$m" || { echo "add $v to the releases in pkg/$m"; exit 1; }
@@ -39,6 +41,7 @@ gzip -9nc pkg/changelog > "$r/usr/share/doc/den-penthouse-room/changelog.gz"
 install -Dm 644 README.md "$r/usr/share/doc/den-penthouse-room/README.md"
 install -Dm 644 src/room/shortcuts.conf "$r/usr/share/doc/den-penthouse-room/shortcuts.conf"
 mkdir -p "$r/DEBIAN"
+echo /etc/xdg/xdg-desktop-portal-wlr/DenRoom > "$r/DEBIAN/conffiles"
 cat > "$r/DEBIAN/control" <<C
 Package: den-penthouse-room
 Version: $v

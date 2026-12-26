@@ -77,4 +77,5 @@ const room_libs = [_][]const u8{
 const protocols = [_][]const u8{
     "xdg-shell", "viewporter", "fractional-scale-v1", "cursor-shape-v1", "tablet-v2", "xdg-activation-v1", "pointer-constraints-unstable-v1",
     "wlr-layer-shell-unstable-v1", "wlr-screencopy-unstable-v1", "wlr-data-control-unstable-v1", "wlr-output-power-management-unstable-v1", "xdg-decoration-unstable-v1",
+    "wlr-virtual-pointer-unstable-v1", "virtual-keyboard-unstable-v1",
 };

@@ -3,5 +3,5 @@ Name=Den Penthouse Room
 Comment=A lean desktop by Wolf Tech
 Exec=/usr/bin/den-room-session
 TryExec=/usr/bin/den-room
-DesktopNames=DenRoom
+DesktopNames=DenRoom;wlroots;
 Type=Application

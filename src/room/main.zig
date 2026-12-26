@@ -195,7 +195,7 @@ fn start() !void {
     if (!c.wlr_backend_start(S.backend)) return fail("The screen could not be started.");
 
     _ = setenv("WAYLAND_DISPLAY", sock, 1);
-    _ = setenv("XDG_CURRENT_DESKTOP", "DenRoom", 1);
+    _ = setenv("XDG_CURRENT_DESKTOP", "DenRoom:wlroots", 1);
     _ = setenv("XDG_SESSION_TYPE", "wayland", 1);
     try ipc.init(C.str(sock));
     _ = setenv("DEN_ROOM_SOCKET", ipc.path, 1);

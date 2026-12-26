@@ -22,6 +22,9 @@ pub const Writer = struct {
         w.pad(4);
         w.b.appendSlice(w.a, &std.mem.toBytes(v)) catch @panic("oom");
     }
+    pub fn i32_(w: *Writer, v: i32) void {
+        w.u32_(@bitCast(v));
+    }
     pub fn str(w: *Writer, s: []const u8) void {
         w.u32_(@intCast(s.len));
         w.b.appendSlice(w.a, s) catch @panic("oom");
@@ -68,6 +71,15 @@ pub const Reader = struct {
     pub fn u32_(r: *Reader) Error!u32 {
         try r.pad(4);
         return std.mem.readInt(u32, (try r.take(4))[0..4], .little);
+    }
+    pub fn i32_(r: *Reader) Error!i32 {
+        return @bitCast(try r.u32_());
+    }
+    /// A number with a fraction. One that is no number counts as broken.
+    pub fn f64_(r: *Reader) Error!f64 {
+        try r.pad(8);
+        const v: f64 = @bitCast(std.mem.readInt(u64, (try r.take(8))[0..8], .little));
+        return if (std.math.isFinite(v)) v else error.Bad;
     }
     pub fn boolean(r: *Reader) Error!bool {
         return try r.u32_() != 0;
@@ -210,6 +222,8 @@ pub const Bus = struct {
     fd: i32,
     in: std.ArrayList(u8) = .empty,
     serial: u32 = 0,
+    /// How long `ask` waits, in milliseconds; -1 for as long as it takes.
+    patience: i32 = 5000,
 
     pub fn connect() !Bus {
         const addr = posix.getenv("DBUS_SESSION_BUS_ADDRESS") orelse "";
@@ -381,7 +395,7 @@ pub const Bus = struct {
                 defer m.deinit();
                 try later.appendSlice(gpa, m.raw);
             }
-            try b.ready(5000);
+            try b.ready(b.patience);
             try b.fill();
         }
     }

@@ -26,6 +26,7 @@ const ai = @import("ai.zig");
 const agent = @import("agent.zig");
 const card = @import("card.zig");
 const guard = @import("guard.zig");
+const remote = @import("remote.zig");
 const posix = std.posix;
 const gpa = std.heap.c_allocator;
 pub const std_options: std.Options = .{ .log_level = .info };
@@ -113,6 +114,7 @@ fn onConfig(_: usize) void {
         any = any or conf.touched(b[0..n]);
     }
     if (any) run.after(60, reload, 0);
+    if (!settings_only) remote.recheck();
 }
 /// Also when the folder was missing until now.
 pub fn watchDesk() void {
@@ -184,6 +186,7 @@ fn onChange() void {
         screen_sum = sum;
         desk.place();
         card.moved();
+        remote.moved();
     }
     card.changed();
     panel.redraw();
@@ -304,6 +307,7 @@ pub fn main() !u8 {
         try @import("words.zig").write(args[2], n);
         return 0;
     }
+    if (args.len == 2 and std.mem.eql(u8, args[1], "choose-screen")) return remote.chooser();
     var page: []const u8 = "";
     for (args[1..]) |a| {
         if (std.mem.eql(u8, a, "--safe")) conf.safe_mode = true else if (std.mem.eql(u8, a, "settings")) settings_only = true else page = a;
@@ -340,6 +344,7 @@ pub fn main() !u8 {
         if (bus.session.open(false)) {
             notify.init();
             tray.init();
+            remote.init();
             bus.session.work();
         }
         clip.init();

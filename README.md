@@ -77,6 +77,8 @@ telemetry and no forced autostart.
 - Display scaling and several monitors, side by side or showing the same. A new
   resolution goes back by itself unless you keep it
 - Logging out and shutting down let programs ask about unsaved work first
+- Screen sharing, and remote control for programs that use the standard desktop
+  portal, such as one for a VR headset. A question opens first
 - Startup programs, default programs and keyboard layouts, chosen from lists
 - Screensaver, automatic lock and lock before sleep, all off until you want them
 - Magnifier, sticky keys and starting the Orca screen reader
@@ -93,7 +95,7 @@ telemetry and no forced autostart.
   can't run code.
 
 **How it is built**
-- About 20,600 lines of Zig on top of [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots) 0.19.2,
+- About 21,500 lines of Zig on top of [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots) 0.19.2,
   the C library that handles the low-level Wayland, graphics and input work
 - Two programs: `den-room` manages screens, windows and shortcuts;
   `den-room-shell` draws everything around the windows
@@ -103,8 +105,8 @@ telemetry and no forced autostart.
 **Not there yet**
 - Touchpad gestures, touch screens and VR headsets have code, but nobody has
   tried them on real hardware
-- Sharing one window instead of the whole screen, remote control, and other
-  languages than English
+- Sharing one window instead of the whole screen, and other languages than
+  English
 - A screen reader can read programs, but not yet the desktop's own panel and
   settings
 
@@ -160,6 +162,10 @@ picture. The speaker and microphone levels you had at logout come back at login.
 
 Title bars have three buttons: minimize, maximize or restore, and close. A
 double click on a title bar does the same as the middle one.
+
+A program that wants to see the screen and use the mouse and keyboard has to be
+allowed first. Settings, Remote control lists the ones that needn't ask again and
+takes that back.
 
 Nothing starts at login by itself. Settings, Startup has the list, and shows the
 programs that asked to be on it.

@@ -1,0 +1,6 @@
+# Screen sharing in Den Penthouse Room: which screen, when there are several,
+# is asked by the desktop itself. A file of your own in
+# ~/.config/xdg-desktop-portal-wlr takes the place of this one.
+[screencast]
+chooser_type=simple
+chooser_cmd=den-room-shell choose-screen
