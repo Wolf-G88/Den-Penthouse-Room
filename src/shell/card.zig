@@ -1,6 +1,6 @@
 //! Questions that stay on the screen while everything around them can still
 //! be used: programs that are open when the user leaves, a new screen size,
-//! and a program that stopped answering.
+//! a program that stopped answering, and one that wants to see the windows.
 const std = @import("std");
 const wl = @import("wl.zig");
 const c = wl.c;
@@ -13,13 +13,20 @@ const desk = @import("desk.zig");
 const apps = @import("apps.zig");
 const gfx = @import("common").gfx;
 
-const Kind = enum { leaving, screen, hung };
+const Kind = enum { leaving, screen, hung, windows };
 const W = 440;
-var up: [3]?*wl.Surf = @splat(null);
+var up: [4]?*wl.Surf = @splat(null);
 /// What the leaving is: logout, restart or shut-down.
 var way: enum { logout, restart, @"shut-down" } = .logout;
 var until: i64 = 0;
 var hung: u32 = 0;
+/// Which question about the windows this is, who asks, and whether the answer
+/// can be and is to be remembered.
+var share: u32 = 0;
+var who_b: [80]u8 = undefined;
+var who: []const u8 = "";
+var can_keep = false;
+var remember = true;
 /// The lit button of the screen question. Starts on the safe one.
 var keep = false;
 
@@ -99,6 +106,32 @@ pub fn moved() void {
         drop(.leaving);
         show(.leaving, tall());
     }
+    if (up[3] != null) {
+        drop(.windows);
+        show(.windows, sharing());
+    }
+}
+/// `ID keep|once PROGRAM`; 0 when nobody waits for the answer any more.
+pub fn windows(line: []const u8) void {
+    var it = std.mem.tokenizeScalar(u8, line, ' ');
+    const id = std.fmt.parseInt(u32, it.next() orelse "", 10) catch return;
+    if (id == 0) return drop(.windows);
+    if (id == share and up[3] != null) return;
+    drop(.windows);
+    share = id;
+    can_keep = std.mem.eql(u8, it.next() orelse "", "keep");
+    remember = true;
+    const raw = it.rest();
+    const n = if (apps.ofWindow(raw)) |a| a.name else raw;
+    var e = @min(n.len, who_b.len);
+    while (e > 0 and e < n.len and n[e] & 0xc0 == 0x80) e -= 1;
+    @memcpy(who_b[0..e], n[0..e]);
+    who = who_b[0..e];
+    pop.close();
+    show(.windows, sharing());
+}
+fn sharing() i32 {
+    return if (can_keep) 202 else 164;
 }
 pub fn stuck(id: u32) void {
     // The question about leaving is about this program already.
@@ -169,10 +202,28 @@ fn draw(s: *wl.Surf, p: *wl.Paint) void {
             look.button(p, no, "Wait", .plain, s.hit(no, 1, 0));
             look.button(p, yes, "Close it now", .danger, s.hit(yes, 2, 0));
         },
+        .windows => {
+            look.sign(p, .screen, 22, 20, 32, th.alert_shine);
+            _ = p.text(title, "Show your windows?", fs + 3, th.text, .{ .bold = true });
+            var lines: [2][]const u8 = undefined;
+            const n = pop.wrap(p, std.fmt.bufPrint(&b, "{s} wants to see what is in each window you have open.", .{who}) catch "", fs, first.w, &lines);
+            for (lines[0..n], 0..) |l, i| _ = p.text(if (i == 0) first else second, l, fs, th.dim, .{});
+            if (can_keep) {
+                const r: gfx.Rect = .{ .x = 62, .y = 99, .w = s.w - 78, .h = 32 };
+                look.knob(p, .{ .x = 70, .y = 102, .w = 52, .h = 26 }, remember, s.hit(r, 4, 0));
+                _ = p.text(.{ .x = 134, .y = 102, .w = s.w - 150, .h = 26 }, "Don't ask again for this program", fs, th.text, .{});
+            }
+            look.button(p, no, "Don't allow", .plain, s.hit(no, 1, 0));
+            look.button(p, yes, "Allow", .main, s.hit(yes, 2, 0));
+        },
     }
 }
 fn act(s: *wl.Surf, id: u32, arg: usize, _: u32) void {
     if (id == 3) return room.send("focus {d}", .{arg});
+    if (id == 4) {
+        remember = !remember;
+        return s.redraw();
+    }
     answer(kindOf(s), id == 2);
 }
 fn answer(k: Kind, yes: bool) void {
@@ -180,6 +231,7 @@ fn answer(k: Kind, yes: bool) void {
         .leaving => room.send("do {s}", .{if (yes) "leave-anyway" else "stay"}),
         .screen => room.send("do {s}", .{if (yes) "keep-screen" else "undo-screen"}),
         .hung => if (yes) room.send("end {d}", .{hung}),
+        .windows => if (!yes) room.send("share-windows {d} no", .{share}) else if (can_keep and remember) room.send("share-windows {d} keep {s}", .{ share, who }) else room.send("share-windows {d} once", .{share}),
     }
     if (k == .screen) run.cancel(tick, 0);
     drop(k);

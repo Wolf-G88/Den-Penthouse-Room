@@ -11,6 +11,7 @@ const text = @import("common").text;
 const corners = @import("common").corners;
 const input = @import("input.zig");
 const ipc = @import("ipc.zig");
+const capture = @import("capture.zig");
 const gpa = S.gpa;
 const Box = S.Box;
 
@@ -51,6 +52,10 @@ pub const View = struct {
     pin_right: ?i32 = null,
     pin_bottom: ?i32 = null,
     deco: ?*c.wlr_xdg_toplevel_decoration_v1 = null,
+    /// What programs that take pictures of single windows know it by.
+    handle: ?*c.wlr_ext_foreign_toplevel_handle_v1 = null,
+    /// An X11 program was told that it is minimized.
+    told_min: bool = false,
 
     l_commit: c.wl_listener = zero,
     l_map: c.wl_listener = zero,
@@ -119,6 +124,10 @@ pub const View = struct {
     /// Menus, tooltips and the like, which position themselves.
     pub fn loose(v: *View) bool {
         return v.kind == .x11 and v.kind.x11.override_redirect;
+    }
+    /// Splash screens and the like, which want no button on the panel.
+    pub fn unlisted(v: *View) bool {
+        return v.loose() or (v.kind == .x11 and v.kind.x11.skip_taskbar);
     }
     fn parent(v: *View) ?*View {
         switch (v.kind) {
@@ -294,7 +303,6 @@ pub const View = struct {
     pub fn setMinimized(v: *View, on: bool) void {
         if (v.minimized == on or !v.mapped) return;
         v.minimized = on;
-        if (v.kind == .x11) c.wlr_xwayland_surface_set_minimized(v.kind.x11, on);
         v.refresh();
         if (on and S.focused == v) focusTop();
         ipc.changed();
@@ -329,13 +337,24 @@ pub const View = struct {
     }
     pub fn refresh(v: *View) void {
         c.wlr_scene_node_set_enabled(&v.tree.node, v.visible());
-        if (v.kind == .xdg and v.mapped) _ = c.wlr_xdg_toplevel_set_suspended(v.kind.xdg, !v.visible());
+        if (!v.mapped) return;
+        // One that is shown elsewhere, as in a headset, must go on drawing.
+        const shown = capture.on(v);
+        switch (v.kind) {
+            .xdg => |x| _ = c.wlr_xdg_toplevel_set_suspended(x, !v.visible() and !shown),
+            .x11 => |x| {
+                const min = v.minimized and !shown;
+                if (min != v.told_min) c.wlr_xwayland_surface_set_minimized(x, min);
+                v.told_min = min;
+            },
+        }
     }
 
     // The frame
 
     pub fn layoutFrame(v: *View) void {
         c.wlr_scene_node_set_position(&v.tree.node, v.box.x, v.box.y);
+        ipc.moved();
         const t = v.barH();
         const on = t > 0;
         const w = v.box.width;
@@ -478,6 +497,7 @@ pub const View = struct {
     fn onMap(v: *View, _: ?*anyopaque) void {
         v.mapped = true;
         v.minimized = false;
+        v.told_min = false;
         v.desk = S.desk;
         const o = S.cursorOutput();
         switch (v.kind) {
@@ -505,6 +525,7 @@ pub const View = struct {
             return;
         }
         S.views.insert(gpa, 0, v) catch return;
+        capture.tell(v);
         if (v.parent()) |p| {
             v.desk = p.desk;
             v.box.x = p.box.x + @divTrunc(p.box.width - v.box.width, 2);
@@ -612,6 +633,7 @@ pub const View = struct {
     fn onUnmap(v: *View, _: ?*anyopaque) void {
         v.mapped = false;
         v.drawn = .{};
+        capture.gone(v);
         v.refresh();
         input.viewGone(v);
         if (v.kind == .x11) {
@@ -675,7 +697,9 @@ pub const View = struct {
     }
     fn onTitle(v: *View, _: ?*anyopaque) void {
         v.redraw();
-        if (v.mapped) ipc.changed();
+        if (!v.mapped) return;
+        capture.tell(v);
+        ipc.changed();
     }
 
     fn setDeco(v: *View, d: *c.wlr_xdg_toplevel_decoration_v1) void {
@@ -769,7 +793,6 @@ pub fn focus(v: *View, raise: bool) void {
     if (v.desk != S.desk) showDesk(v.desk);
     if (v.minimized) {
         v.minimized = false;
-        if (v.kind == .x11) c.wlr_xwayland_surface_set_minimized(v.kind.x11, false);
         v.refresh();
     }
     const old = S.focused;

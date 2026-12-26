@@ -168,6 +168,10 @@ allowed first. Settings, Remote control lists the ones that needn't ask again an
 takes that back. While a program is in control a red sign stands on the panel; click
 it to stop the program.
 
+A program can also show single windows, each on its own, such as around you in a VR
+headset. It has to be allowed first as well, and is on the same page. "Don't allow"
+counts until that program is started again.
+
 Nothing starts at login by itself. Settings, Startup has the list, and shows the
 programs that asked to be on it.
 
@@ -175,6 +179,35 @@ Everything can be changed in Settings, or by hand in `~/.config/den-room`:
 `room.conf`, `shortcuts.conf`, `themes/*.theme`. Changes apply when you save.
 `den-room check` names mistakes. A line with a mistake is skipped; it can never
 keep you from logging in.
+
+## For programs that show single windows
+
+Live pictures of one window come through the usual Wayland protocols:
+`ext-foreign-toplevel-list-v1` lists the windows,
+`ext_foreign_toplevel_image_capture_source_manager_v1` makes a source from one, and
+`ext-image-copy-capture-v1` hands out the frames.
+
+- The first session of a program opens a question. Until it is answered no frame
+  comes; `stopped` means no, or that the window closed (its handle then says `closed`).
+- A picture is the inside of the window without Room's title bar, in real pixels
+  (size times the screen's scale), with menus that are open, cut at the window's edge.
+  The mouse is not in it.
+- It goes on while the window is covered, on another desktop or minimized, and while
+  the screens are off. It stands still while the screen is locked.
+
+Where the windows are is said on the socket named by `$DEN_ROOM_SOCKET`. Write
+`places` for once, or `watch-places` to hear of every change:
+
+    begin-places
+    desktop CURRENT COUNT
+    place ID CAPTURE DESKTOP FLAGS X Y W H FX FY FW FH
+    end-places
+
+`ID` is the number `focus ID` and the other commands take, `CAPTURE` the window's
+`identifier` in ext-foreign-toplevel-list. `X Y W H` is what the picture shows,
+`FX FY FW FH` the window with its frame, both in the same units as `screen` lines.
+`FLAGS` ends with a dot: `f` focused, `m` minimized, `u` wants attention, `x`
+maximized, `a` always on top, `w` whole screen.
 
 ## If something goes wrong
 

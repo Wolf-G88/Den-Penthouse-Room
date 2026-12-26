@@ -335,13 +335,28 @@ pub fn set(file: []const u8, key: []const u8, value: ?[]const u8) !void {
 /// Whether these inotify events are about files that hold settings, and not
 /// ones the shell only keeps notes in.
 pub fn touched(ev: []const u8) bool {
+    return anyName(ev, struct {
+        fn f(_: void, name: []const u8) bool {
+            return std.mem.eql(u8, name, "room.conf") or std.mem.eql(u8, name, "shortcuts.conf") or std.mem.endsWith(u8, name, ".theme");
+        }
+    }.f, {});
+}
+/// Whether one of these events is about the file with this name.
+pub fn named(ev: []const u8, file: []const u8) bool {
+    return anyName(ev, struct {
+        fn f(want: []const u8, name: []const u8) bool {
+            return std.mem.eql(u8, name, want);
+        }
+    }.f, file);
+}
+fn anyName(ev: []const u8, comptime f: anytype, x: anytype) bool {
     const E = std.os.linux.inotify_event;
     var i: usize = 0;
     while (i + @sizeOf(E) <= ev.len) {
         const len = std.mem.readInt(u32, ev[i + 12 ..][0..4], .little);
         const name = std.mem.sliceTo(ev[i + @sizeOf(E) .. @min(ev.len, i + @sizeOf(E) + len)], 0);
         i += @sizeOf(E) + len;
-        if (std.mem.eql(u8, name, "room.conf") or std.mem.eql(u8, name, "shortcuts.conf") or std.mem.endsWith(u8, name, ".theme")) return true;
+        if (f(x, name)) return true;
     }
     return false;
 }

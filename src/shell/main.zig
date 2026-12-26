@@ -259,6 +259,7 @@ fn onDo(line: []const u8) void {
     if (eql(u8, verb, "leaving")) card.leaving(rest);
     if (eql(u8, verb, "keep-screen")) card.screen(std.fmt.parseInt(i64, rest, 10) catch 0);
     if (eql(u8, verb, "hung")) card.stuck(std.fmt.parseInt(u32, rest, 10) catch return);
+    if (eql(u8, verb, "share-windows")) card.windows(rest);
     if (eql(u8, verb, "launch")) run.start(rest, "");
     if (eql(u8, verb, "window-menu")) @import("more.zig").window(std.fmt.parseInt(u32, rest, 10) catch return, room.at_x, room.at_y, false);
 }

@@ -16,6 +16,7 @@ const view = @import("view.zig");
 const input = @import("input.zig");
 const ipc = @import("ipc.zig");
 const lock = @import("lock.zig");
+const capture = @import("capture.zig");
 const gpa = S.gpa;
 
 extern fn setenv(name: [*:0]const u8, value: [*:0]const u8, over: c_int) c_int;
@@ -180,6 +181,7 @@ fn start() !void {
     layer.init();
     view.init();
     lock.init();
+    capture.init();
     input.init();
     @import("gesture.zig").init();
 
@@ -259,7 +261,7 @@ fn onHup(_: c_int, _: ?*anyopaque) callconv(.c) c_int {
 // The shell: panel, menu, wallpaper, notifications. It is started again
 // whenever it stops, and in safe mode if it keeps stopping.
 
-var shell_pid: i32 = 0;
+pub var shell_pid: i32 = 0;
 var shell_since: i64 = 0;
 var quick_deaths: u32 = 0;
 pub var shell_restarts: u32 = 0;
@@ -321,6 +323,7 @@ fn onWatch(_: c_int, _: u32, _: ?*anyopaque) callconv(.c) c_int {
         const n = std.posix.read(watch_fd, &b) catch break;
         if (n == 0) break;
         any = any or conf.touched(b[0..n]);
+        if (conf.named(b[0..n], capture.file)) capture.recheck();
     }
     // Editors write in several steps.
     if (any) _ = c.wl_event_source_timer_update(reload_timer, 80);
@@ -372,4 +375,5 @@ test {
     _ = output;
     _ = @import("keys.zig");
     _ = @import("actions.zig");
+    _ = capture;
 }

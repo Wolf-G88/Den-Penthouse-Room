@@ -66,7 +66,12 @@ pub const c = @cImport({
     @cInclude("wlr/types/wlr_alpha_modifier_v1.h");
     @cInclude("wlr/types/wlr_content_type_v1.h");
     @cInclude("wlr/types/wlr_ext_data_control_v1.h");
+    @cInclude("wlr/types/wlr_ext_foreign_toplevel_list_v1.h");
     @cInclude("wlr/types/wlr_ext_image_capture_source_v1.h");
+    @cInclude("wlr/interfaces/wlr_ext_image_capture_source_v1.h");
+    @cInclude("wlr/render/interface.h");
+    @cInclude("ext-image-capture-source-v1-protocol.h");
+    @cInclude("ext-image-copy-capture-v1-protocol.h");
     @cInclude("wlr/types/wlr_ext_image_copy_capture_v1.h");
     @cInclude("wlr/types/wlr_linux_dmabuf_v1.h");
     @cInclude("wlr/types/wlr_linux_drm_syncobj_v1.h");
@@ -78,6 +83,7 @@ pub const c = @cImport({
     @cInclude("wlr/types/wlr_xdg_foreign_v2.h");
     @cInclude("wlr/render/gles2.h");
     @cInclude("wlr/util/log.h");
+    @cInclude("wlr/util/transform.h");
     @cInclude("wlr/xwayland.h");
     @cInclude("xcb/xproto.h");
     @cInclude("xkbcommon/xkbcommon.h");

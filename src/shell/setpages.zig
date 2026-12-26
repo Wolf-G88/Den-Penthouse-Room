@@ -40,7 +40,7 @@ pub const findable = [_]Found{
     .{ .name = "Login", .words = "password sign in automatic", .page = "login" },
     .{ .name = "Accessibility", .words = "magnifier zoom sticky keys screen reader orca big text ease of access", .page = "access" },
     .{ .name = "AI usage", .words = "claude codex limits meters", .page = "ai" },
-    .{ .name = "Remote control", .words = "vr headset parabellum share screen permission allowed", .page = "remote" },
+    .{ .name = "Remote control", .words = "vr headset parabellum share screen single windows permission allowed", .page = "remote" },
     .{ .name = "About this computer", .words = "version system information", .page = "about" },
 };
 pub fn score(f: *const Found, q: []const u8) u32 {
@@ -624,6 +624,22 @@ pub fn remote() void {
     if (n == 0) set.note("None so far.");
     set.Y += 6;
     set.note("Ask again takes the permission back, and stops the program if it is in control right now.");
+    set.heading("Single windows");
+    set.note("A program can also ask to see each open window on its own, for example to hang them up around you in a VR headset. These may do it without asking again:");
+    n = 0;
+    var it = std.mem.splitScalar(u8, conf.read(set.A(), windows_file) orelse "", '\n');
+    while (it.next()) |l| if (conf.split(l)) |x| {
+        const id = set.A().dupeZ(u8, x.key) catch return;
+        row(if (x.value.len > 0) x.value else x.key, "", "Ask again", false, forgetWindows, @intFromPtr(id.ptr));
+        n += 1;
+    };
+    if (n == 0) set.note("None so far.");
+}
+/// Written by the window manager, which looks at it again when it changes.
+const windows_file = "windows.conf";
+fn forgetWindows(p: usize) void {
+    conf.set(windows_file, std.mem.span(@as([*:0]const u8, @ptrFromInt(p))), null) catch {};
+    set.redraw();
 }
 fn forget(p: usize) void {
     allowed.drop(std.mem.span(@as([*:0]const u8, @ptrFromInt(p))));

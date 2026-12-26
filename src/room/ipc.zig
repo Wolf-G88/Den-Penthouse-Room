@@ -9,6 +9,7 @@ const actions = @import("actions.zig");
 const output = @import("output.zig");
 const main = @import("main.zig");
 const input = @import("input.zig");
+const capture = @import("capture.zig");
 const posix = std.posix;
 const gpa = S.gpa;
 
@@ -18,6 +19,9 @@ const Client = struct {
     in: std.ArrayList(u8) = .empty,
     out: std.ArrayList(u8) = .empty,
     watching: bool = false,
+    /// Wants to hear where the windows are.
+    places: bool = false,
+    pid: i32 = 0,
     dead: bool = false,
 };
 var clients: std.ArrayList(*Client) = .empty;
@@ -42,6 +46,8 @@ fn onConnect(_: c_int, _: u32, _: ?*anyopaque) callconv(.c) c_int {
     const fd = posix.accept(listen_fd, null, null, posix.SOCK.CLOEXEC | posix.SOCK.NONBLOCK) catch return 0;
     const cl = gpa.create(Client) catch return 0;
     cl.* = .{ .fd = fd };
+    var who: extern struct { pid: i32, uid: u32, gid: u32 } = undefined;
+    if (posix.getsockopt(fd, posix.SOL.SOCKET, posix.SO.PEERCRED, std.mem.asBytes(&who))) cl.pid = who.pid else |_| {}
     cl.src = c.wl_event_loop_add_fd(S.loop, fd, c.WL_EVENT_READABLE, onData, cl) orelse return 0;
     clients.append(gpa, cl) catch {};
     return 0;
@@ -100,7 +106,20 @@ fn command(cl: *Client, line: []const u8) void {
     const eql = std.mem.eql;
     if (eql(u8, verb, "watch")) {
         cl.watching = true;
-        return sendState(cl);
+        sendState(cl);
+        if (ofShell(cl)) capture.ask();
+        return;
+    }
+    if (eql(u8, verb, "places") or eql(u8, verb, "watch-places")) {
+        if (verb.len > 6) cl.places = true;
+        const s = places() orelse return;
+        defer gpa.free(s);
+        return send(cl, s);
+    }
+    if (eql(u8, verb, "share-windows")) {
+        // Only the shell asks the user, so only it can bring the answer.
+        const ok = ofShell(cl) and capture.answer(std.mem.trim(u8, line[verb.len..], " "));
+        return send(cl, if (ok) "ok\n" else "error: not for programs\n");
     }
     if (eql(u8, verb, "state")) return sendState(cl);
     if (eql(u8, verb, "do")) return send(cl, if (actions.tryRun(std.mem.trim(u8, line[2..], " "))) "ok\n" else "error: no such action\n");
@@ -138,14 +157,24 @@ fn command(cl: *Client, line: []const u8) void {
     send(cl, "ok\n");
 }
 
+fn ofShell(cl: *const Client) bool {
+    return cl.pid > 0 and cl.pid == main.shell_pid;
+}
 /// Tells the shell to do something, such as open its menu.
 pub fn tell(s: []const u8) void {
+    tellWho(s, false);
+}
+/// The same, heard by nobody else.
+pub fn tellShell(s: []const u8) void {
+    tellWho(s, true);
+}
+fn tellWho(s: []const u8, only_shell: bool) void {
     var wb: [200]u8 = undefined;
     const at = if (S.cursorOutput()) |o| std.fmt.bufPrint(&wb, "at {s} {d} {d}\n", .{ C.str(o.out.name), @as(i32, @intFromFloat(S.cursor.x)) - o.full.x, @as(i32, @intFromFloat(S.cursor.y)) - o.full.y }) catch "" else "";
     var i: usize = 0;
     while (i < clients.items.len) : (i += 1) {
         const cl = clients.items[i];
-        if (!cl.watching) continue;
+        if (!cl.watching or (only_shell and !ofShell(cl))) continue;
         send(cl, at);
         send(cl, s);
         send(cl, "\n");
@@ -155,6 +184,69 @@ pub fn tell(s: []const u8) void {
 pub fn changed() void {
     if (idle != null or S.quitting) return;
     idle = c.wl_event_loop_add_idle(S.loop, onIdle, null);
+    moved();
+}
+/// A window has another place or size. Sent once per round of events, and
+/// only when it says something new.
+pub fn moved() void {
+    if (idle_places != null or S.quitting) return;
+    idle_places = c.wl_event_loop_add_idle(S.loop, onMoved, null);
+}
+var idle_places: ?*c.wl_event_source = null;
+var last_places: u64 = 0;
+fn onMoved(_: ?*anyopaque) callconv(.c) void {
+    idle_places = null;
+    for (clients.items) |cl| {
+        if (cl.places) break;
+    } else return;
+    const s = places() orelse return;
+    defer gpa.free(s);
+    const h = std.hash.Wyhash.hash(0, s);
+    if (h == last_places) return;
+    last_places = h;
+    for (clients.items) |cl| if (cl.places) send(cl, s);
+}
+/// Where the windows are: the inside, which is what a picture of the window
+/// shows, and then the whole of it with our frame.
+fn places() ?[]u8 {
+    var o: std.ArrayList(u8) = .empty;
+    o.print(gpa, "begin-places\ndesktop {d} {d}\n", .{ S.desk + 1, S.desks() }) catch return null;
+    const ids = byAge() orelse return null;
+    defer gpa.free(ids);
+    for (ids) |v| {
+        const b = v.box;
+        const t = v.barH();
+        const e = v.border();
+        o.print(gpa, "place {d} {s} {d} {s} {d} {d} {d} {d} {d} {d} {d} {d}\n", .{ v.id, capture.nameOf(v), v.desk + 1, flags(v).slice(), b.x, b.y, b.width, b.height, b.x - e, b.y - t - e, b.width + 2 * e, b.height + t + 2 * e }) catch {};
+    }
+    o.appendSlice(gpa, "end-places\n") catch {};
+    return o.toOwnedSlice(gpa) catch null;
+}
+const Flags = struct {
+    b: [8]u8 = undefined,
+    n: usize = 0,
+    fn slice(f: *const Flags) []const u8 {
+        return f.b[0..f.n];
+    }
+};
+fn flags(v: *view.View) Flags {
+    var f: Flags = .{};
+    for ([_]struct { bool, u8 }{ .{ S.focused == v, 'f' }, .{ v.minimized, 'm' }, .{ v.urgent, 'u' }, .{ v.place == .max, 'x' }, .{ v.above, 'a' }, .{ v.full, 'w' }, .{ true, '.' } }) |x| if (x[0]) {
+        f.b[f.n] = x[1];
+        f.n += 1;
+    };
+    return f;
+}
+/// Oldest first, so buttons on the panel do not jump around.
+fn byAge() ?[]*view.View {
+    var ids: std.ArrayList(*view.View) = .empty;
+    for (S.views.items) |v| if (!v.unlisted()) ids.append(gpa, v) catch return null;
+    std.mem.sort(*view.View, ids.items, {}, struct {
+        fn lt(_: void, a: *view.View, b: *view.View) bool {
+            return a.id < b.id;
+        }
+    }.lt);
+    return ids.toOwnedSlice(gpa) catch null;
 }
 fn onIdle(_: ?*anyopaque) callconv(.c) void {
     idle = null;
@@ -192,19 +284,10 @@ fn state() ?[]u8 {
         }
         o.append(gpa, '\n') catch {};
     }
-    // Oldest first, so buttons on the panel do not jump around.
-    var ids: std.ArrayList(*view.View) = .empty;
-    defer ids.deinit(gpa);
-    ids.appendSlice(gpa, S.views.items) catch return null;
-    std.mem.sort(*view.View, ids.items, {}, struct {
-        fn lt(_: void, a: *view.View, b: *view.View) bool {
-            return a.id < b.id;
-        }
-    }.lt);
-    for (ids.items) |v| {
-        const skip = v.kind == .x11 and v.kind.x11.skip_taskbar;
-        if (skip) continue;
-        o.print(gpa, "window {d} {d} {s}{s}{s}{s}{s}{s}.\t", .{ v.id, v.desk + 1, if (S.focused == v) "f" else "", if (v.minimized) "m" else "", if (v.urgent) "u" else "", if (v.place == .max) "x" else "", if (v.above) "a" else "", if (v.full) "w" else "" }) catch {};
+    const ids = byAge() orelse return null;
+    defer gpa.free(ids);
+    for (ids) |v| {
+        o.print(gpa, "window {d} {d} {s}\t", .{ v.id, v.desk + 1, flags(v).slice() }) catch {};
         clean(&o, v.appId());
         o.append(gpa, '\t') catch {};
         clean(&o, v.title());
