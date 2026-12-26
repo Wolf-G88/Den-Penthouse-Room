@@ -95,7 +95,7 @@ telemetry and no forced autostart.
   can't run code.
 
 **How it is built**
-- About 21,500 lines of Zig on top of [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots) 0.19.2,
+- About 22,400 lines of Zig on top of [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots) 0.19.2,
   the C library that handles the low-level Wayland, graphics and input work
 - Two programs: `den-room` manages screens, windows and shortcuts;
   `den-room-shell` draws everything around the windows
