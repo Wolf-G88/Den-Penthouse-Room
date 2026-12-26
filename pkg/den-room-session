@@ -9,7 +9,9 @@ fi
 # "wlroots" tells the portal which screen sharing fits, also where a settings
 # file of the user's own does not say.
 export XDG_CURRENT_DESKTOP=DenRoom:wlroots XDG_SESSION_DESKTOP=denroom XDG_SESSION_TYPE=wayland
-export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}" MOZ_ENABLE_WAYLAND=1
+# QT_QPA_PLATFORM stays unset: Qt picks Wayland by itself from the session type,
+# and programs that bring an older Qt, such as SteamVR, stop at a list.
+export MOZ_ENABLE_WAYLAND=1
 export _JAVA_AWT_WM_NONREPARENTING=1
 unset DISPLAY WAYLAND_DISPLAY
 # Where Plasma's own look for its programs is installed, keep it: they have
