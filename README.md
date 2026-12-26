@@ -4,7 +4,7 @@ A lean desktop for Linux by Wolf Tech, written in Zig. It is made to stand in
 for KDE Plasma: panel, start menu, widgets, notifications, settings, sound,
 network, screens. It starts nothing you did not ask for.
 
-This is version 0.1.18. It is young: please keep your present desktop installed
+This is version 0.1.19. It is young: please keep your present desktop installed
 while you try it. [What each version changed](pkg/changelog).
 
 ## Install

@@ -1,3 +1,15 @@
+den-penthouse-room (0.1.19) unstable; urgency=low
+
+  * Remote control through the standard desktop portal: a program, such as one
+    for a VR headset, can see the screen and use the mouse and keyboard. A
+    question opens first, and can be remembered for that program.
+  * Settings has a Remote control page that lists the remembered programs and
+    takes the permission back, also while one is in control.
+  * Screen sharing works even with a portals.conf of your own, and asks which
+    screen when there are several.
+
+ -- Wolf Tech <Wolf-G88@users.noreply.github.com>  Sat, 26 Dec 2026 13:30:00 -0600
+
 den-penthouse-room (0.1.18) unstable; urgency=low
 
   * New widget: how much of your AI plans is used, for Claude, ChatGPT Codex

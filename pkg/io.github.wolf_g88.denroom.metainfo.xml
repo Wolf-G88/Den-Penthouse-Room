@@ -38,6 +38,11 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.19" date="2026-12-26">
+      <description>
+        <p>Programs such as one for a VR headset can show the screen and use the mouse and keyboard, after you allow it. Screen sharing works with portal settings of your own, and asks which screen when there are several.</p>
+      </description>
+    </release>
     <release version="0.1.18" date="2026-12-26">
       <description>
         <p>A widget shows how much of your AI plans you have used. Every item on the panel has its own right-click menu. New settings pages for startup programs, default programs, shortcuts, keyboard layouts and accessibility, a screensaver, and a question before unsaved work is lost.</p>

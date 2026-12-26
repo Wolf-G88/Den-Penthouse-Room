@@ -279,6 +279,12 @@ fn nameOf(s: *const Ses) []const u8 {
 }
 
 fn options(s: *Ses, r: *bus.Reader) !void {
+    // Allowed so far; asking for more afterwards needs a new answer.
+    const had = s.ok;
+    const before = s.kinds;
+    defer if (had and s.kinds & ~before != 0) {
+        s.ok = false;
+    };
     const e = try r.array(8);
     while (r.i < e) {
         try r.pad(8);
@@ -747,6 +753,20 @@ fn grant(s: *Ses) void {
     } else brief.append(gpa, dupe(&word)) catch {};
 }
 
+test "more than was allowed is asked about again" {
+    var w: bus.Writer = .{ .a = gpa };
+    defer w.b.deinit(gpa);
+    const a = w.begin(8);
+    w.entry("types", "u");
+    w.u32_(3);
+    w.end(a);
+    for ([_]u32{ 2, 3 }) |had| {
+        var s: Ses = .{ .path = "", .owner = "", .ok = true, .kinds = had };
+        var r: bus.Reader = .{ .d = w.b.items };
+        try options(&s, &r);
+        try std.testing.expectEqual(had == 3, s.ok);
+    }
+}
 test "an answer reads back as the permission it gave" {
     var s: Ses = .{ .path = "", .owner = "", .word = "0123456789abcdef0123456789abcdef", .screen = "DP-1", .keep = 2, .n_streams = 1 };
     s.streams[0] = .{ .node = 7, .x = 1920, .w = 1280, .h = 720 };
