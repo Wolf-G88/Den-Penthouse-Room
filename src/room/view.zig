@@ -40,6 +40,8 @@ pub const View = struct {
     minimized: bool = false,
     mapped: bool = false,
     urgent: bool = false,
+    /// Stays over other windows, by the user's choice.
+    above: bool = false,
     desk: usize = 0,
     hover: Button = .none,
     drawn: struct { w: i32 = 0, scale: f32 = 0, active: bool = false, hover: Button = .none, title: u64 = 0 } = .{},
@@ -738,11 +740,37 @@ pub fn focus(v: *View, raise: bool) void {
             const d = S.views.items[i];
             if (d != v and d.parent() == v) c.wlr_scene_node_raise_to_top(&d.tree.node);
         }
+        raiseAbove();
     }
     activate(v, true);
     v.redraw();
     if (!input.layerHasKeyboard()) input.keyboardTo(v.surface());
     ipc.changed();
+}
+/// Windows that stay on top go back over the others, in the order they had.
+fn raiseAbove() void {
+    var i = S.views.items.len;
+    while (i > 0) {
+        i -= 1;
+        const v = S.views.items[i];
+        const p = v.parent();
+        if (v.loose() or !(v.above or (p != null and p.?.above))) continue;
+        c.wlr_scene_node_raise_to_top(&v.tree.node);
+        if (v.kind == .x11) c.wlr_xwayland_surface_restack(v.kind.x11, null, c.XCB_STACK_MODE_ABOVE);
+    }
+}
+/// The process that has this window; null when it can't be told for sure.
+pub fn pidOf(v: *View) ?i32 {
+    var pid: c.pid_t = 0;
+    switch (v.kind) {
+        .x11 => |x| pid = x.pid,
+        .xdg => |x| {
+            var u: c.uid_t = 0;
+            var g: c.gid_t = 0;
+            c.wl_client_get_credentials(c.wl_resource_get_client(x.base.*.resource), &pid, &u, &g);
+        },
+    }
+    return if (pid > 1 and pid != std.c.getpid()) pid else null;
 }
 fn activate(v: *View, on: bool) void {
     switch (v.kind) {

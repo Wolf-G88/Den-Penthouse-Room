@@ -19,30 +19,32 @@ const gpa = std.heap.c_allocator;
 pub var volume: f32 = 0;
 pub var muted = false;
 var mic: f32 = 0;
-var mic_muted = false;
+pub var mic_muted = false;
 pub var link: enum { none, wired, wifi } = .none;
-var bright: f32 = -1;
+pub var bright: f32 = -1;
 var bright_name: [64]u8 = undefined;
 var bright_len: usize = 0;
 var bright_max: u32 = 1;
 
-const Kind = enum { sound, network, power };
+pub const Kind = enum { sound, network, power };
 const W = 360;
 
-const Row = struct { a: []const u8 = "", b: []const u8 = "", on: bool = false, lock: bool = false, n: i32 = 0 };
+pub const Row = struct { a: []const u8 = "", b: []const u8 = "", on: bool = false, lock: bool = false, n: i32 = 0 };
 var arena: std.heap.ArenaAllocator = .init(gpa);
-var sinks: []Row = &.{};
-var nets: []Row = &.{};
-var wifi_on = false;
-var have_wifi = false;
-var devs: []Row = &.{};
-var bt_on = false;
-var have_bt = false;
-var profile: []const u8 = "";
+pub var sinks: []Row = &.{};
+/// What can be recorded with; only read for the right-click menu.
+pub var mics: []Row = &.{};
+pub var nets: []Row = &.{};
+pub var wifi_on = false;
+pub var have_wifi = false;
+pub var devs: []Row = &.{};
+pub var bt_on = false;
+pub var have_bt = false;
+pub var profile: []const u8 = "";
 var busy: []const u8 = "";
 var asking: ?usize = null;
 var pass: std.ArrayList(u8) = .empty;
-var tab: enum { wifi, bluetooth } = .wifi;
+pub var tab: enum { wifi, bluetooth } = .wifi;
 var scroll: usize = 0;
 
 /// Sound level at the start, so the panel's icon is right.
@@ -91,24 +93,7 @@ fn onSound(t: []const u8, _: usize) void {
         x[0].* = if (std.mem.endsWith(u8, v, "%")) (std.fmt.parseFloat(f32, v[0 .. v.len - 1]) catch 0) / 100 else std.fmt.parseFloat(f32, v) catch 0;
         x[1].* = std.mem.indexOf(u8, l, "MUTED") != null;
     }
-    if (it.peek() != null and it.peek().?.len > 0) {
-        const a = arena.allocator();
-        var o: std.ArrayList(Row) = .empty;
-        var def: []const u8 = "";
-        while (it.next()) |l| {
-            if (l.len < 3) continue;
-            const v = a.dupe(u8, l[2..]) catch break;
-            switch (l[0]) {
-                'D' => def = v,
-                'N' => o.append(a, .{ .b = v, .on = std.mem.eql(u8, v, def) }) catch {},
-                'T' => if (o.items.len > 0) {
-                    o.items[o.items.len - 1].a = v;
-                },
-                else => {},
-            }
-        }
-        sinks = o.items;
-    }
+    if (it.peek() != null and it.peek().?.len > 0) sinks = rows(it.rest());
     redraw();
 }
 fn cmd(comptime f: []const u8, args: anytype) void {
@@ -207,7 +192,7 @@ const get_net =
     \\nmcli -t -f IN-USE,SIGNAL,SECURITY,SSID dev wifi list --rescan no 2>/dev/null | sed 's/^/N /'
 ;
 var no_nm = false;
-var wire: []const u8 = "";
+pub var wire: []const u8 = "";
 fn readNet() void {
     run.ask(get_net, "", 0, onNet);
 }
@@ -315,19 +300,175 @@ fn job(what: []const u8, input: []const u8, comptime f: []const u8, args: anytyp
 
 var kind: Kind = .sound;
 const do: wl.Do = .{ .draw = draw, .act = act, .slide = slide, .key = key, .wheel = wheel, .closed = pop.gone };
-pub fn toggle(k: Kind, s: *Surf, mx: i32) void {
-    if (pop.isOpen(&do) and kind == k) return pop.close();
-    if (pop.isOpen(&do)) pop.close();
-    kind = k;
+fn startOver() void {
     _ = arena.reset(.retain_capacity);
     sinks = &.{};
+    mics = &.{};
     nets = &.{};
     devs = &.{};
     profile = "";
     wire = "";
+    address = "";
+    helper = "";
     busy = "";
     asking = null;
     scroll = 0;
+}
+
+// For the right-click menus: read first, then shown
+
+/// This computer's address in its network.
+pub var address: []const u8 = "";
+/// A bigger program for the same thing, if one is installed.
+pub var helper: []const u8 = "";
+const then_sound = get_sound ++ get_sinks ++
+    \\
+    \\echo ==
+    \\command -v pactl >/dev/null && { echo "D $(pactl get-default-source)"; pactl list sources | sed -n 's/^\tName: /N /p;s/^\tDescription: /T /p'; }
+    \\echo ==
+    \\for h in pavucontrol pavucontrol-qt; do command -v $h && exit; done
+    \\command -v kcmshell6 >/dev/null && echo "kcmshell6 kcm_pulseaudio"
+;
+const then_net = get_net ++
+    \\
+    \\echo ==
+    \\if command -v bluetoothctl >/dev/null; then
+    \\ case "$(timeout 1 bluetoothctl show)" in *"Powered: yes"*) echo "P 1"; timeout 1 bluetoothctl devices Connected | sed 's/^Device /C /';; *Controller*) echo "P 0";; esac
+    \\fi
+    \\echo ==
+    \\ip -4 -o addr show up scope global 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).* \([ew][a-z0-9]*\)\\.*/\1/p' | head -1
+    \\echo ==
+    \\if command -v nm-connection-editor; then :; elif command -v kcmshell6 >/dev/null; then echo "kcmshell6 kcm_networkmanagement"; fi
+;
+var turn: usize = 0;
+var show: ?*const fn () void = null;
+/// Reads how things are and then calls `f`. Something that hangs does not
+/// keep the menu away: it opens with what is known.
+pub fn readFor(k: Kind, f: *const fn () void) void {
+    kind = k;
+    startOver();
+    have_wifi = false;
+    have_bt = false;
+    turn +%= 1;
+    show = f;
+    switch (k) {
+        .sound => run.ask(then_sound, "", turn, onSoundFor),
+        .network => run.ask(then_net, "", turn, onNetFor),
+        .power => {
+            sys.slow();
+            readBright();
+            run.ask("command -v powerprofilesctl >/dev/null && timeout 2 powerprofilesctl get", "", turn, onPowerFor);
+        },
+    }
+    run.after(1200, onSlow, 0);
+}
+/// Something else was opened meanwhile.
+pub fn forgetFor() void {
+    show = null;
+    run.cancel(onSlow, 0);
+}
+fn onSlow(_: usize) void {
+    const f = show orelse return;
+    show = null;
+    turn +%= 1;
+    f();
+}
+fn known(t: usize) bool {
+    if (t != turn or show == null) return false;
+    run.cancel(onSlow, 0);
+    return true;
+}
+fn finish() void {
+    const f = show orelse return;
+    show = null;
+    f();
+}
+fn onSoundFor(t: []const u8, n: usize) void {
+    if (!known(n)) return;
+    var it = std.mem.splitSequence(u8, t, "==\n");
+    onSound(it.next() orelse "", 0);
+    var all: std.ArrayList(Row) = .empty;
+    // A speaker's own echo is not a microphone.
+    for (rows(it.next() orelse "")) |r| if (!std.mem.endsWith(u8, r.b, ".monitor")) all.append(arena.allocator(), r) catch {};
+    mics = all.items;
+    helper = word(it.next());
+    finish();
+}
+fn onNetFor(t: []const u8, n: usize) void {
+    if (!known(n)) return;
+    var it = std.mem.splitSequence(u8, t, "==\n");
+    onNet(it.next() orelse "", 0);
+    onBt(it.next() orelse "", 0);
+    address = word(it.next());
+    helper = word(it.next());
+    finish();
+}
+fn onPowerFor(t: []const u8, n: usize) void {
+    if (!known(n)) return;
+    onProfile(t, 0);
+    finish();
+}
+fn word(t: ?[]const u8) []const u8 {
+    return arena.allocator().dupe(u8, std.mem.trim(u8, t orelse "", " \n")) catch "";
+}
+/// Sound devices as pactl lists them, the one in use marked.
+fn rows(t: []const u8) []Row {
+    const a = arena.allocator();
+    var o: std.ArrayList(Row) = .empty;
+    var def: []const u8 = "";
+    var it = std.mem.splitScalar(u8, t, '\n');
+    while (it.next()) |l| {
+        if (l.len < 3) continue;
+        const v = a.dupe(u8, l[2..]) catch break;
+        switch (l[0]) {
+            'D' => def = v,
+            'N' => o.append(a, .{ .b = v, .on = std.mem.eql(u8, v, def) }) catch {},
+            'T' => if (o.items.len > 0) {
+                o.items[o.items.len - 1].a = v;
+            },
+            else => {},
+        }
+    }
+    return o.items;
+}
+pub fn pickSink(i: usize) void {
+    if (i >= sinks.len) return;
+    for (sinks, 0..) |*r, k| r.on = i == k;
+    cmd("pactl set-default-sink {s}", .{run.quote(arena.allocator(), sinks[i].b)});
+    run.after(300, rereadSound, 0);
+}
+pub fn pickMic(i: usize) void {
+    if (i >= mics.len) return;
+    cmd("pactl set-default-source {s}", .{run.quote(arena.allocator(), mics[i].b)});
+    run.after(300, rereadSound, 0);
+}
+pub fn setProfile(i: usize) void {
+    profile = profiles[i][0];
+    cmd("powerprofilesctl set {s}", .{profile});
+}
+pub const profiles = [_][2][]const u8{ .{ "power-saver", "Saver" }, .{ "balanced", "Balanced" }, .{ "performance", "Fast" } };
+pub fn flipWifi(_: usize) void {
+    job("One moment...", "", "nmcli radio wifi {s}; sleep 2", .{if (wifi_on) "off" else "on"});
+}
+pub fn flipBt(_: usize) void {
+    job("One moment...", "", "bluetoothctl power {s}; sleep 1", .{if (bt_on) "off" else "on"});
+}
+/// Everything that sends, off or on again.
+pub fn flight(_: usize) void {
+    const to = if (wifi_on or bt_on) "off" else "on";
+    job("One moment...", "", "nmcli radio wifi {s}; bluetoothctl power {s}; sleep 2", .{ to, to });
+}
+pub fn dropNet(i: usize) void {
+    if (i < nets.len) job("Disconnecting...", "", "LC_ALL=C nmcli con down id {s} 2>&1", .{run.quote(arena.allocator(), nets[i].a)});
+}
+pub fn dropDev(i: usize) void {
+    if (i < devs.len) job("Disconnecting...", "", "bluetoothctl disconnect {s} >/dev/null", .{devs[i].b});
+}
+pub fn toggle(k: Kind, s: *Surf, mx: i32) void {
+    if (pop.isOpen(&do) and kind == k) return pop.close();
+    if (pop.isOpen(&do)) pop.close();
+    kind = k;
+    startOver();
     switch (k) {
         .sound => readSound(true),
         .network => {
@@ -465,7 +606,7 @@ fn draw(s: *Surf, p: *Paint) void {
                 p.icon(.sun, 21, 103, 22, th.accent);
                 sliderRow(s, p, 96, 20, bright, 1, false);
             }
-            if (profile.len > 0) for ([_][2][]const u8{ .{ "power-saver", "Saver" }, .{ "balanced", "Balanced" }, .{ "performance", "Fast" } }, 0..) |x, i| {
+            if (profile.len > 0) for (profiles, 0..) |x, i| {
                 const w = @divTrunc(s.w - 52, 3);
                 const r: gfx.Rect = .{ .x = 16 + @as(i32, @intCast(i)) * (w + 10), .y = 144, .w = w, .h = 34 };
                 look.button(p, r, x[1], if (std.mem.eql(u8, profile, x[0])) .main else .plain, s.hit(r, 21, i));
@@ -546,19 +687,15 @@ fn act(s: *Surf, id: u32, arg: usize, _: u32) void {
             mic_muted = !mic_muted;
             putMic();
         },
-        5 => if (arg < sinks.len) {
-            for (sinks, 0..) |*r, i| r.on = i == arg;
-            cmd("pactl set-default-sink {s}", .{run.quote(a, sinks[arg].b)});
-            run.after(300, rereadSound, 0);
-        },
+        5 => pickSink(arg),
         6 => @import("main.zig").save("sound.over_100", if (look.cfg.s.sound_over_100) "no" else "yes"),
         10 => tab = .wifi,
         11 => tab = .bluetooth,
-        12 => if (tab == .wifi) job("One moment...", "", "nmcli radio wifi {s}; sleep 2", .{if (wifi_on) "off" else "on"}) else job("One moment...", "", "bluetoothctl power {s}; sleep 1", .{if (bt_on) "off" else "on"}),
+        12 => if (tab == .wifi) flipWifi(0) else flipBt(0),
         13 => if (tab == .wifi) job("Searching...", "", "nmcli dev wifi list --rescan yes >/dev/null", .{}) else job("Searching for 8 seconds...", "", "bluetoothctl --timeout 8 scan on >/dev/null", .{}),
         14 => if (arg < nets.len) {
             const q = run.quote(a, nets[arg].a);
-            if (nets[arg].on) return job("Disconnecting...", "", "LC_ALL=C nmcli con down id {s} 2>&1", .{q});
+            if (nets[arg].on) return dropNet(arg);
             pass.clearRetainingCapacity();
             busy = "Connecting...";
             var b: [600]u8 = undefined;
@@ -566,13 +703,10 @@ fn act(s: *Surf, id: u32, arg: usize, _: u32) void {
         },
         15 => if (arg < devs.len) {
             const m = devs[arg].b;
-            if (devs[arg].on) job("Disconnecting...", "", "bluetoothctl disconnect {s} >/dev/null", .{m}) else if (devs[arg].lock) job("Pairing...", "yes\n", "bluetoothctl --timeout 25 pair {s} >/dev/null; bluetoothctl trust {s} >/dev/null; bluetoothctl connect {s}", .{ m, m, m }) else job("Connecting...", "", "bluetoothctl connect {s}", .{m});
+            if (devs[arg].on) dropDev(arg) else if (devs[arg].lock) job("Pairing...", "yes\n", "bluetoothctl --timeout 25 pair {s} >/dev/null; bluetoothctl trust {s} >/dev/null; bluetoothctl connect {s}", .{ m, m, m }) else job("Connecting...", "", "bluetoothctl connect {s}", .{m});
         },
         16 => join(arg),
-        21 => {
-            profile = ([_][]const u8{ "power-saver", "balanced", "performance" })[arg];
-            cmd("powerprofilesctl set {s}", .{profile});
-        },
+        21 => setProfile(arg),
         22 => room.send("do night", .{}),
         23 => return @import("power.zig").open(),
         else => {},

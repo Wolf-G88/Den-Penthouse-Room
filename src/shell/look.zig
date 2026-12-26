@@ -97,6 +97,20 @@ pub fn bar(p: *Paint, r: gfx.Rect, v0: f32, col: u32) void {
         p.cv.fill(.{ .x = q.x, .y = q.y + y, .w = w, .h = 1 }, c);
     }
 }
+/// A round meter around cx,cy, `d` across.
+pub fn dial(p: *Paint, cx: i32, cy: i32, d: i32, v0: f32, col: u32) void {
+    const v = if (std.math.isFinite(v0)) std.math.clamp(v0, 0, 1) else 0;
+    const x = @as(f32, @floatFromInt(cx)) * p.s;
+    const y = @as(f32, @floatFromInt(cy)) * p.s;
+    const D = @as(f32, @floatFromInt(d)) * p.s;
+    const w = D * 0.11;
+    const rad = (D - w) / 2;
+    p.cv.ring(x, y, rad, w, gfx.mix(th.surface, th.raised, 200));
+    p.cv.arc(x, y, rad, w, v, gfx.mix(col, 0, 60));
+    // The light along the middle makes it metal, like the bars.
+    p.cv.arc(x, y, rad, w * 0.55, v, col);
+    p.cv.arc(x, y, rad + w * 0.12, w * 0.16, v, gfx.mix(col, 0xffffff, 90));
+}
 /// A switch, 52 by 26.
 pub fn knob(p: *Paint, r: gfx.Rect, on: bool, hot: bool) void {
     p.round(r, 13, if (hot) th.accent else th.line);

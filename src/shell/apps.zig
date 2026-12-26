@@ -4,7 +4,7 @@ const common = @import("common");
 const look = @import("look.zig");
 const gpa = std.heap.c_allocator;
 
-pub const App = struct { id: []const u8, name: []const u8, generic: []const u8, words: []const u8, exec: []const u8, icon: []const u8, term: bool, cats: []const u8, wm: []const u8, uses: u32 = 0 };
+pub const App = struct { id: []const u8, name: []const u8, generic: []const u8, words: []const u8, exec: []const u8, icon: []const u8, term: bool, cats: []const u8, wm: []const u8, file: []const u8 = "", uses: u32 = 0 };
 pub var list: std.ArrayList(App) = .empty;
 var arena: std.heap.ArenaAllocator = .init(gpa);
 var loaded = false;
@@ -68,7 +68,9 @@ fn walk(a: std.mem.Allocator, dir: []const u8, prefix: []const u8, depth: u8) vo
         } else false;
         if (known) continue;
         const t = d.readFileAlloc(a, e.name, 256 << 10) catch continue;
-        if (parse(a, id, t)) |x| list.append(a, x) catch {};
+        var x = parse(a, id, t) orelse continue;
+        x.file = std.fs.path.join(a, &.{ dir, e.name }) catch "";
+        list.append(a, x) catch {};
     }
 }
 pub fn parse(a: std.mem.Allocator, id: []const u8, t: []const u8) ?App {

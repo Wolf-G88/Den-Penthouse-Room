@@ -11,6 +11,7 @@ const run = @import("run.zig");
 const sys = @import("sys.zig");
 const pop = @import("pop.zig");
 const panel = @import("panel.zig");
+const ai = @import("ai.zig");
 const files = @import("files.zig");
 const clip = @import("clip.zig");
 const apps = @import("apps.zig");
@@ -216,7 +217,7 @@ fn pressWall(s: *Surf, b: u32, x: f32, y: f32) void {
 
 // Things that can be dragged and stay where they are put
 
-const Kind = enum { clock, system, cpu, memory, disk, network, icon };
+const Kind = enum { clock, system, cpu, memory, disk, network, ai, icon };
 const Thing = struct {
     kind: Kind,
     /// "widget.cpu" or "icon.NAME": its line in layout.conf.
@@ -352,7 +353,8 @@ fn select(t: ?*Thing) void {
     selected = t;
     for ([_]?*Thing{ old, t }) |x| if (x) |y| if (y.surf) |s| s.redraw();
 }
-pub const all_widgets = [_][]const u8{ "clock", "system", "cpu", "memory", "disk", "network" };
+pub const all_widgets = [_][]const u8{ "clock", "system", "cpu", "memory", "disk", "network", "ai" };
+pub const widget_names = [_][]const u8{ "Clock", "System", "Processor cores", "Memory", "Disk", "Network", "AI usage" };
 /// Widgets are drawn for this width; `usual` is what they start with.
 const WW = 300;
 fn usualSize(k: Kind) [2]i32 {
@@ -366,6 +368,7 @@ fn heightOf(k: Kind) i32 {
         .memory => if (sys.swap_all > 0) 118 else 80,
         .disk => 84,
         .network => 142,
+        .ai => ai.height(),
         .icon => iconH(),
     };
 }
@@ -632,6 +635,7 @@ fn letThing(s: *Surf, b: u32, _: f32, _: f32) void {
         keepSpot(t);
         return;
     }
+    if (t.kind == .ai and ai.onCount() == 0) return main.settings("ai");
     if (t.kind != .icon) return;
     const now = std.time.milliTimestamp();
     if (now - t.clicked < 450) {
@@ -697,12 +701,23 @@ fn thingMenu(t: *Thing, x: i32, y: i32) void {
             pop.add(.{ .label = "Properties", .go = menuProperties });
         }
     } else {
+        if (t.kind == .ai) {
+            if (ai.onCount() > 0) pop.add(.{ .label = "Check now", .sign = .restart, .go = ai.now });
+            for (0..ai.count) |i| if (ai.wantsSignIn(i)) pop.add(.{ .label = std.fmt.allocPrint(a, "Sign in to {s}", .{ai.list[i].name}) catch "Sign in", .sign = .terminal, .go = ai.signIn, .arg = i });
+            pop.add(.{ .label = "Round meters", .ticked = look.cfg.s.ai_style == .round, .go = aiStyle, .arg = 0 });
+            pop.add(.{ .label = "Bars", .ticked = look.cfg.s.ai_style == .bars, .go = aiStyle, .arg = 1 });
+            pop.add(.{ .label = "Which AIs, and how often", .sign = .gear, .go = panel.openSettings, .arg = 5 });
+            pop.add(.{ .label = "", .line = true });
+        }
         pop.add(.{ .label = "Take this off the desktop", .go = menuHide });
         pop.add(.{ .label = "Back to its usual spot and size", .go = menuReset });
         pop.add(.{ .label = "", .line = true });
         pop.add(.{ .label = "Desktop settings", .sign = .gear, .go = panel.openSettings, .arg = 3 });
     }
     pop.show(x, y, false);
+}
+fn aiStyle(i: usize) void {
+    main.save("ai.style", if (i == 0) "round" else "bars");
 }
 fn menuOpen(_: usize) void {
     if (picked()) |t| open(t);
@@ -823,7 +838,7 @@ fn pickSize(i: usize) void {
 }
 fn widgetMenu(_: usize) void {
     _ = pop.fresh();
-    for (all_widgets, [_][]const u8{ "Clock", "System", "Processor cores", "Memory", "Disk", "Network" }, 0..) |w, l, i| pop.add(.{ .label = l, .ticked = hasWidget(w), .go = flipWidget, .arg = i });
+    for (all_widgets, widget_names, 0..) |w, l, i| pop.add(.{ .label = l, .ticked = hasWidget(w), .go = flipWidget, .arg = i });
     pop.show(menu_xy[0], menu_xy[1], false);
 }
 fn flipWidget(i: usize) void {
@@ -868,7 +883,7 @@ fn newFolder(_: usize) void {
 pub fn tick(clock: bool) void {
     for (things.items) |t| {
         const mine = switch (t.kind) {
-            .icon => false,
+            .icon, .ai => false,
             .clock => clock,
             .system => clock,
             else => !clock,
@@ -878,8 +893,20 @@ pub fn tick(clock: bool) void {
 }
 /// Whether anything needs the processor and memory numbers.
 pub fn wantsNumbers() bool {
-    for (things.items) |t| if (t.kind != .icon and t.kind != .clock) return true;
+    for (things.items) |t| if (t.kind != .icon and t.kind != .clock and t.kind != .ai) return true;
     return false;
+}
+/// New numbers from an AI service.
+pub fn redrawAi() void {
+    for (things.items) |t| if (t.kind == .ai) if (t.surf) |s| s.redraw();
+}
+/// The widget holds more or fewer services than before: its height follows,
+/// its writing keeps the size it had.
+pub fn aiShape(was: i32) void {
+    const is = ai.height();
+    if (is != was) if (keptSize("ai")) |z| keepSize("ai", z[0], @max(30, @divTrunc(z[1] * is, was)));
+    place();
+    redrawAi();
 }
 pub fn redraw() void {
     for (things.items) |t| if (t.surf) |s| s.redraw();
@@ -974,13 +1001,14 @@ fn drawThing(s: *Surf, p0: *Paint) void {
                 p.line(X.x(g, i), X.y(g, sys.hist[i][j] / top), X.x(g, i + 1), X.y(g, sys.hist[i + 1][j] / top), 1.8, col);
             };
         },
+        .ai => ai.draw(p, w, extra),
         .icon => unreachable,
     }
 }
 fn ratio(a: u64, b: u64) f32 {
     return @as(f32, @floatFromInt(a)) / @as(f32, @floatFromInt(@max(1, b)));
 }
-fn title(p: *Paint, a: []const u8, b: []const u8, w: i32) void {
+pub fn title(p: *Paint, a: []const u8, b: []const u8, w: i32) void {
     _ = p.text(.{ .x = 18, .y = 10, .w = 120, .h = 26 }, a, look.font() + 2, look.th.accent, .{ .bold = true });
     _ = p.text(.{ .x = 100, .y = 10, .w = w - 118, .h = 26 }, b, look.font(), look.th.text, .{ .right = true });
 }

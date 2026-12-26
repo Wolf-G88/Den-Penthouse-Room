@@ -21,12 +21,13 @@ const gpa = std.heap.c_allocator;
 
 pub var gone = false;
 var win: *Surf = undefined;
-const Page = enum { look, sizes, desktop, panel, fonts, colours, screens, input, shortcuts, programs, power, login, about };
+const Page = enum { look, sizes, desktop, panel, fonts, colours, screens, input, shortcuts, programs, ai, power, login, about };
 const names = [_]struct { Page, []const u8, look.Sign }{
     .{ .look, "Look", .paw },            .{ .sizes, "Sizes", .screen },
     .{ .colours, "Colours", .moon },   .{ .fonts, "Fonts and icons", .clipboard },
     .{ .desktop, "Desktop", .screen },   .{ .panel, "Panel", .terminal },   .{ .screens, "Screens", .screen },
     .{ .input, "Keyboard, mouse", .mic }, .{ .shortcuts, "Shortcuts", .gear }, .{ .programs, "Programs", .globe },
+    .{ .ai, "AI usage", .pulse },
     .{ .power, "Power", .power },         .{ .login, "Login", .lock },         .{ .about, "About", .bell },
 };
 var page: Page = .look;
@@ -430,7 +431,7 @@ const pages = struct {
         step("Icons", "menu_icon_size", 2, "");
         step("Text", "menu_font_size", 1, "");
         heading("Widgets");
-        for (dsk.all_widgets, widget_names, 0..) |w, l, i| if (dsk.hasWidget(w)) {
+        for (dsk.all_widgets, dsk.widget_names, 0..) |w, l, i| if (dsk.hasWidget(w)) {
             const z = dsk.keptSize(w) orelse [2]i32{ dsk.usual_width, 0 };
             stepCall(l, print("{d}%", .{@divTrunc(z[0] * 100 + dsk.usual_width / 2, dsk.usual_width)}), growWidget, i);
         };
@@ -458,7 +459,7 @@ const pages = struct {
         step("Icon size", "desktop_icon_size", 4, "");
         label("Widgets");
         var x: i32 = CX;
-        for (dsk.all_widgets, [_][]const u8{ "Clock", "System", "Processor cores", "Memory", "Disk", "Network" }, 0..) |w, l, i| chip(&x, CX, l, dsk.hasWidget(w), .{ .call = .{ .f = flipWidget, .arg = i } });
+        for (dsk.all_widgets, dsk.widget_names, 0..) |w, l, i| chip(&x, CX, l, dsk.hasWidget(w), .{ .call = .{ .f = flipWidget, .arg = i } });
         Y += 44;
         note("Drag icons and widgets anywhere, and drag a widget's edge to resize it. Ctrl and the mouse wheel resize the icons.");
         button(.{ .x = X, .y = Y, .w = 230, .h = 32 }, "Line everything up again", false, .{ .call = .{ .f = tidy, .arg = 0 } });
@@ -519,6 +520,37 @@ const pages = struct {
         field("Order on the right", "panel.right", s.panel_right, "", setField);
         field("Behind the arrow", "panel.hidden", s.panel_hidden, "nothing", setField);
         field("Pinned programs", "panel.pins", s.panel_pins, "files terminal browser settings", setField);
+    }
+    pub fn ai() void {
+        const s = &lk.cfg.s;
+        heading("AI usage");
+        note("A widget on the desktop that shows how much of each AI you have used. Nothing is checked until you turn it on here, one by one. Your sign-ins are never read or copied: your own programs are asked, on this computer.");
+        for (ais.list, 0..) |x, i| {
+            const on = ais.isOn(i);
+            label(x.name);
+            const r: gfx.Rect = .{ .x = CX, .y = Y + 4, .w = 52, .h = 26 };
+            acts.append(A(), .{ .call = .{ .f = flipAi, .arg = i } }) catch return;
+            if (seen(34)) lk.knob(P, r, on, S.hit(.{ .x = X, .y = Y, .w = CX - X + 60, .h = 34 }, 2, acts.items.len - 1));
+            const known = on and tried[i];
+            if (known) _ = P.text(.{ .x = CX + 68, .y = Y, .w = R() - CX - 68, .h = 34 }, A().dupe(u8, ais.says(i)) catch "", lk.font(), lk.th.accent, .{});
+            Y += 38;
+            note(x.about);
+            if (known and ais.wantsSignIn(i)) {
+                button(.{ .x = X, .y = Y, .w = 260, .h = 30 }, "Sign in, in a terminal", true, .{ .call = .{ .f = ais.signIn, .arg = i } });
+                button(.{ .x = X + 270, .y = Y, .w = 120, .h = 30 }, "Try again", false, .{ .call = .{ .f = tryAi, .arg = i } });
+                Y += 40;
+            }
+            Y += 6;
+        }
+        note("Google's Gemini is not here: Google offers no approved way for a desktop to read those limits.");
+        heading("How it looks");
+        choice("Style", "ai.style", @tagName(s.ai_style), &.{ .{ "Round meters", "round" }, .{ "Bars", "bars" } });
+        choice("Check every", "ai.every", print("{d}", .{s.ai_every}), &.{ .{ "5 minutes", "5" }, .{ "10 minutes", "10" }, .{ "30 minutes", "30" } });
+        note("Nothing runs in between. While the widget is off the desktop, nothing is checked at all.");
+        label("Widget");
+        var x: i32 = CX;
+        chip(&x, CX, "On the desktop", dsk.hasWidget("ai"), .{ .call = .{ .f = flipAiWidget, .arg = 0 } });
+        Y += 44;
     }
     pub fn screens() void {
         const s = &lk.cfg.s;
@@ -685,6 +717,8 @@ const pages = struct {
 // The page functions share names with these.
 const lk = look;
 const dsk0 = desk;
+const ai0 = @import("ai.zig");
+const ais = ai0;
 const pnl = @import("panel.zig");
 const mnu = @import("menu.zig");
 const dsk = desk;
@@ -744,6 +778,22 @@ fn flip(k: []const u8, cur: []const u8, parts: []const []const u8, i: usize) voi
 fn flipLeft(i: usize) void {
     flip("panel.left", look.cfg.s.panel_left, &parts_left, i);
 }
+/// Checked in this window too, to show at once whether it works.
+var tried: [ai0.count]bool = @splat(false);
+fn flipAi(i: usize) void {
+    const on = !ai0.isOn(i);
+    main.save(ai0.list[i].key, if (on) "yes" else "no");
+    // Turned on, it is there to be seen; with the last one off it leaves.
+    if (desk.hasWidget("ai") != on and (on or ai0.onCount() == 1)) desk.toggleWidget("ai");
+    if (on) tryAi(i);
+}
+fn tryAi(i: usize) void {
+    tried[i] = true;
+    ai0.try_(i);
+}
+fn flipAiWidget(_: usize) void {
+    desk.toggleWidget("ai");
+}
 fn flipWidget(i: usize) void {
     desk.toggleWidget(desk.all_widgets[i]);
 }
@@ -759,7 +809,6 @@ fn openFolder(_: usize) void {
     defer gpa.free(p);
     desk.openDir(p);
 }
-const widget_names = [_][]const u8{ "Clock", "System", "Processor cores", "Memory", "Disk", "Network" };
 fn growMenu(i: usize) void {
     var m = dsk0.keptSize("menu") orelse [2]i32{ mnu.W, mnu.H };
     const by: i32 = if (i & 1 == 1) 20 else -20;

@@ -290,9 +290,15 @@ fn draw(s: *wl.Surf, p: *wl.Paint) void {
 }
 fn act(s: *wl.Surf, id: u32, i: usize, _: u32) void {
     if (id == 1) return pick(i);
+    empty();
+    s.redraw();
+}
+pub fn empty() void {
     for (list.items) |t| gpa.free(t);
     list.clearRetainingCapacity();
-    s.redraw();
+}
+pub fn held() usize {
+    return list.items.len;
 }
 fn pick(i: usize) void {
     if (i >= list.items.len) return;

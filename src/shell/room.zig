@@ -3,7 +3,7 @@ const std = @import("std");
 const posix = std.posix;
 const gpa = std.heap.c_allocator;
 
-pub const Window = struct { id: u32, desk: u32, focused: bool, minimized: bool, urgent: bool, max: bool, app: []const u8, title: []const u8 };
+pub const Window = struct { id: u32, desk: u32, focused: bool, minimized: bool, urgent: bool, max: bool, above: bool, whole: bool, app: []const u8, title: []const u8 };
 pub const Screen = struct { name: []const u8, x: i32, y: i32, w: i32, h: i32, scale: f32, turn: u32, hz: i32, night: bool, modes: []const []const u8 };
 pub const State = struct {
     arena: std.heap.ArenaAllocator,
@@ -103,12 +103,14 @@ fn line(l: []const u8) void {
         const head = t.next() orelse return;
         var h = std.mem.tokenizeScalar(u8, head, ' ');
         _ = h.next();
-        var w: Window = .{ .id = int(u32, h.next()), .desk = int(u32, h.next()), .focused = false, .minimized = false, .urgent = false, .max = false, .app = "", .title = "" };
+        var w: Window = .{ .id = int(u32, h.next()), .desk = int(u32, h.next()), .focused = false, .minimized = false, .urgent = false, .max = false, .above = false, .whole = false, .app = "", .title = "" };
         for (h.next() orelse "") |ch| switch (ch) {
             'f' => w.focused = true,
             'm' => w.minimized = true,
             'u' => w.urgent = true,
             'x' => w.max = true,
+            'a' => w.above = true,
+            'w' => w.whole = true,
             else => {},
         };
         w.app = a.dupe(u8, t.next() orelse "") catch return;

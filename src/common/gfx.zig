@@ -138,6 +138,30 @@ pub const Canvas = struct {
             }
         }
     }
+    /// A part of a ring with round ends, clockwise from the top; `v` is how
+    /// much of the whole ring.
+    pub fn arc(c: *Canvas, cx: f32, cy: f32, rad: f32, width: f32, v: f32, col: u32) void {
+        if (v <= 0) return;
+        if (v >= 1) return c.ring(cx, cy, rad, width, col);
+        const turn = v * 2 * std.math.pi;
+        const ex = cx + @sin(turn) * rad;
+        const ey = cy - @cos(turn) * rad;
+        const box = (Rect{ .x = @intFromFloat(cx - rad - width - 1), .y = @intFromFloat(cy - rad - width - 1), .w = @intFromFloat(2 * (rad + width) + 3), .h = @intFromFloat(2 * (rad + width) + 3) }).cut(c.clip);
+        var y = box.y;
+        while (y < box.y + box.h) : (y += 1) {
+            var x = box.x;
+            while (x < box.x + box.w) : (x += 1) {
+                const px = f(x) + 0.5;
+                const py = f(y) + 0.5;
+                const d = @abs(@sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy)) - rad);
+                if (d > width) continue;
+                var a = std.math.atan2(px - cx, cy - py);
+                if (a < 0) a += 2 * std.math.pi;
+                const off = if (a <= turn) d else @min(@sqrt((px - cx) * (px - cx) + (py - cy + rad) * (py - cy + rad)), @sqrt((px - ex) * (px - ex) + (py - ey) * (py - ey)));
+                c.dot(x, y, col, width / 2 + 0.5 - off);
+            }
+        }
+    }
     pub fn disc(c: *Canvas, cx: f32, cy: f32, rad: f32, col: u32) void {
         c.ring(cx, cy, rad / 2, rad, col);
     }

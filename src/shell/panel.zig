@@ -17,6 +17,7 @@ const notify = @import("notify.zig");
 const clip = @import("clip.zig");
 const desk = @import("desk.zig");
 const tasks = @import("tasks.zig");
+const more = @import("more.zig");
 const main = @import("main.zig");
 const common = @import("common");
 const gfx = common.gfx;
@@ -617,7 +618,8 @@ fn click(s: *Surf, id: u32, arg: usize, b: u32) void {
     // Where that is on the screen.
     const mx = if (in_strip) s.o.margin[3] + wl.times(m, s.o.zoom) else m;
     if (in_strip) pop.close();
-    if (right and id != @intFromEnum(Id.task) and id != @intFromEnum(Id.tray)) return ownMenu(s, mx, partOf(id));
+    quick.forgetFor();
+    if (right and id != @intFromEnum(Id.task) and id != @intFromEnum(Id.tray)) return more.own(s, mx, std.enums.tagName(Id, @enumFromInt(id)) orelse "", arg);
     switch (@as(Id, @enumFromInt(id))) {
         .menu => menu.toggle(),
         .desk => room.send("do desktop {d}", .{arg + 1}),
@@ -639,13 +641,11 @@ fn click(s: *Surf, id: u32, arg: usize, b: u32) void {
 }
 /// Which part of the right end this is, if it is one.
 fn partOf(id: u32) ?usize {
-    const n = std.enums.tagName(Id, @enumFromInt(id)) orelse return null;
-    for (parts, 0..) |x, i| if (std.mem.eql(u8, x[0], n)) return i;
-    return null;
+    return partNo(std.enums.tagName(Id, @enumFromInt(id)) orelse return null);
 }
 fn press(s: *Surf, b: u32, x: f32, _: f32) void {
     here = s.o.out.?.name;
-    if (b == c.BTN_RIGHT) ownMenu(s, @intFromFloat(x), null);
+    if (b == c.BTN_RIGHT) more.own(s, @intFromFloat(x), "", 0);
 }
 
 // Dragging buttons and icons into another order
@@ -856,21 +856,15 @@ fn wheel(s: *Surf, d: f32) void {
     if (h.id == @intFromEnum(Id.desk)) room.send("do desktop {s}", .{if (d < 0) "previous" else "next"});
 }
 
-fn ownMenu(s: *Surf, x: i32, on: ?usize) void {
-    _ = pop.fresh();
-    if (on) |i| {
-        pop.add(.{ .label = parts[i][1] });
-        for (where_names, 0..) |n, k| pop.add(.{ .label = n, .ticked = whereIs(parts[i][0]) == @as(Where, @enumFromInt(k)), .go = moveTo, .arg = i * 3 + k });
-        pop.add(.{ .label = "", .line = true });
-    }
-    pop.add(.{ .label = "Task Manager", .sign = .pulse, .go = openTasks });
-    pop.add(.{ .label = "", .line = true });
-    pop.add(.{ .label = "Panel settings", .sign = .gear, .go = openSettings, .arg = 1 });
-    pop.add(.{ .label = if (top()) "Move panel to the bottom" else "Move panel to the top", .sign = .screen, .go = flip });
-    pop.add(.{ .label = "", .line = true });
-    pop.add(.{ .label = "Restart the shell (windows stay)", .sign = .restart, .go = restart });
-    const at = nextTo(s, x, 240);
-    pop.show(at[0], at[1], !top());
+/// The panel on the screen in use.
+pub fn barHere() ?*Surf {
+    const o = outHere() orelse return null;
+    for (bars.items) |b| if (b.o.out == o) return b;
+    return null;
+}
+pub fn partNo(name: []const u8) ?usize {
+    for (parts, 0..) |x, i| if (std.mem.eql(u8, x[0], name)) return i;
+    return null;
 }
 pub fn openSettings(page: usize) void {
     main.settings(switch (page) {
@@ -878,13 +872,14 @@ pub fn openSettings(page: usize) void {
         2 => "look",
         3 => "desktop",
         4 => "screens",
+        5 => "ai",
+        6 => "power",
+        7 => "programs",
+        8 => "about",
         else => "",
     });
 }
-fn openTasks(_: usize) void {
-    room.send("do tasks", .{});
-}
-fn flip(_: usize) void {
+pub fn flip(_: usize) void {
     main.save("panel.side", if (top()) "bottom" else "top");
 }
 pub fn restart(_: usize) void {
@@ -909,51 +904,6 @@ pub fn pin(id: []const u8) void {
     defer ar.deinit();
     // A program that is open keeps its place.
     main.save("panel.pins", tasks.sorted(ar.allocator(), v));
-}
-
-/// Choices for one window, from the panel or its title bar.
-pub fn windowMenu(id: u32, x: i32, y: i32) void {
-    const w = room.window(id) orelse return;
-    const a = pop.fresh();
-    const mk = struct {
-        fn f(comptime cmd: []const u8) *const fn (usize) void {
-            return struct {
-                fn g(i: usize) void {
-                    room.send(cmd ++ " {d}", .{i});
-                }
-            }.g;
-        }
-    }.f;
-    pop.add(.{ .label = if (w.max) "Restore" else "Maximize", .go = mk("maximize"), .arg = id });
-    pop.add(.{ .label = "Minimize", .go = mk("minimize"), .arg = id });
-    pop.add(.{ .label = "Fullscreen", .go = mk("fullscreen"), .arg = id });
-    pop.add(.{ .label = "", .line = true });
-    for (1..room.st.desks + 1) |d| pop.add(.{ .label = std.fmt.allocPrint(a, "Desktop {d}", .{d}) catch "", .ticked = w.desk == d, .go = toDesk, .arg = @as(usize, id) * 100 + d });
-    pop.add(.{ .label = "", .line = true });
-    if (tasks.pinOf(id)) |k| {
-        win_app = a.dupe(u8, k) catch "";
-        pop.add(.{ .label = "Open another", .go = openApp });
-        pop.add(.{ .label = "Remove from panel", .go = unpinApp });
-    } else if (apps.ofWindow(w.app)) |x_| {
-        win_app = a.dupe(u8, x_.id) catch "";
-        pop.add(.{ .label = "Open another", .go = openApp });
-        pop.add(.{ .label = "Pin to panel", .go = pinApp });
-    }
-    pop.add(.{ .label = "Close", .go = mk("close"), .arg = id, .danger = true });
-    pop.show(x, y, y >= 600 and !top());
-}
-var win_app: []const u8 = "";
-fn openApp(_: usize) void {
-    openPin(win_app);
-}
-fn unpinApp(_: usize) void {
-    unpin(win_app);
-}
-fn pinApp(_: usize) void {
-    pin(win_app);
-}
-fn toDesk(v: usize) void {
-    room.send("send {d} {d}", .{ v / 100, v % 100 });
 }
 
 // Something dragged by a program, over the panel

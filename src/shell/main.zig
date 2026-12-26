@@ -22,6 +22,7 @@ const quick = @import("quick.zig");
 const clip = @import("clip.zig");
 const shot = @import("shot.zig");
 const set = @import("set.zig");
+const ai = @import("ai.zig");
 const agent = @import("agent.zig");
 const posix = std.posix;
 const gpa = std.heap.c_allocator;
@@ -130,6 +131,9 @@ fn reload(_: usize) void {
         if (a.popup_size != b.popup_size) wl.rezoom();
         if (a.desktop_icon_size != b.desktop_icon_size or a.desktop_label_size != b.desktop_label_size or a.desktop_icon_space != b.desktop_icon_space) desk.sizeIcons();
         if (a.sound_over_100 and !b.sound_over_100) quick.backTo100();
+        const n0 = @as(usize, @intFromBool(a.ai_claude)) + @intFromBool(a.ai_codex) + @intFromBool(a.ai_copilot);
+        if (n0 != ai.onCount() or a.ai_style != b.ai_style) desk.aiShape(ai.heightFor(n0, a.ai_style));
+        ai.changed();
         panel.redraw();
         desk.tick(true);
         if (pop.cur) |s| s.redraw();
@@ -188,6 +192,7 @@ fn begin() void {
     panel.screens();
     desk.rebuild(false);
     desk.screens();
+    ai.changed();
 }
 fn onScreens() void {
     if (settings_only or !started) return;
@@ -224,7 +229,7 @@ fn onDo(line: []const u8) void {
     if (eql(u8, verb, "carry")) panel.carry(it.next(), it.next(), it.next());
     if (eql(u8, verb, "icon-size")) desk.stepIcons(eql(u8, rest, "up"));
     if (eql(u8, verb, "power")) @import("power.zig").open();
-    if (eql(u8, verb, "window-menu")) panel.windowMenu(std.fmt.parseInt(u32, rest, 10) catch return, room.at_x, room.at_y);
+    if (eql(u8, verb, "window-menu")) @import("more.zig").window(std.fmt.parseInt(u32, rest, 10) catch return, room.at_x, room.at_y, false);
 }
 fn minute(_: usize) void {
     panel.redraw();

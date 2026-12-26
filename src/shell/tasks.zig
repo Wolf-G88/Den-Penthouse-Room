@@ -10,6 +10,7 @@ const apps = @import("apps.zig");
 const pop = @import("pop.zig");
 const run = @import("run.zig");
 const panel = @import("panel.zig");
+const more = @import("more.zig");
 const common = @import("common");
 const conf = common.conf;
 const gfx = common.gfx;
@@ -324,41 +325,22 @@ fn go(comptime cmd: []const u8) *const fn (usize) void {
         }
     }.f;
 }
-var chosen: [256]u8 = undefined;
-var chosen_len: usize = 0;
 fn menu(s: *Surf, t: Task, only: ?u32, mx: i32) void {
     const at = panel.nextTo(s, mx, 200);
-    if (only) |w| return panel.windowMenu(w, at[0], at[1]);
-    if (t.key.len > chosen.len) return;
-    @memcpy(chosen[0..t.key.len], t.key);
-    chosen_len = t.key.len;
-    const a = pop.fresh();
-    pop.add(.{ .label = a.dupe(u8, name(t)) catch "" });
-    pop.add(.{ .label = if (t.wins.items.len > 0) "Open another" else "Open", .go = openIt });
-    pop.add(if (t.pinned) .{ .label = "Remove from panel", .go = unpinIt } else .{ .label = "Pin to panel", .go = pinIt });
-    if (t.wins.items.len > 1) {
-        pop.add(.{ .label = "", .line = true });
-        pop.add(.{ .label = "Minimize all", .go = allOf("minimize") });
-        pop.add(.{ .label = std.fmt.allocPrint(a, "Close all {d}", .{t.wins.items.len}) catch "Close all", .danger = true, .go = allOf("close") });
-    }
-    pop.show(at[0], at[1], !panel.top());
+    if (only) |w| more.window(w, at[0], at[1], !panel.top()) else more.program(s, mx, t);
 }
-fn openIt(_: usize) void {
-    panel.openPin(chosen[0..chosen_len]);
+/// The windows of a program that has a button.
+pub fn winsOf(key: []const u8) []const u32 {
+    return if (find(list, key)) |i| list[i].wins.items else &.{};
 }
-fn unpinIt(_: usize) void {
-    panel.unpin(chosen[0..chosen_len]);
-}
-fn pinIt(_: usize) void {
-    panel.pin(chosen[0..chosen_len]);
-}
-fn allOf(comptime cmd: []const u8) *const fn (usize) void {
-    return struct {
-        fn f(_: usize) void {
-            const i = find(list, chosen[0..chosen_len]) orelse return;
-            for (list[i].wins.items) |w| room.send(cmd ++ " {d}", .{w});
-        }
-    }.f;
+/// The installed program behind a pin or a button.
+pub fn appOf(key: []const u8) ?*apps.App {
+    const eql = std.mem.eql;
+    if (eql(u8, key, "settings") or eql(u8, key, "terminal") and look.cfg.s.apps_terminal.len == 0) return null;
+    const b = look.cfg.s.apps_browser;
+    const id = if (eql(u8, key, "files")) program(look.cfg.s.apps_files) else if (eql(u8, key, "terminal")) program(look.cfg.s.apps_terminal) else if (eql(u8, key, "browser")) (if (b.len > 0) program(b) else browser_name) else key;
+    if (id.len == 0) return null;
+    return panel.byId(id) orelse apps.ofWindow(id);
 }
 /// The pin a window belongs to, if any.
 pub fn pinOf(id: u32) ?[]const u8 {

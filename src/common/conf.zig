@@ -15,6 +15,8 @@ pub const Buttons = enum { icons, names, separate };
 pub const Place = enum { center, right };
 /// What a button or the lid does.
 pub const Press = enum { nothing, @"screen-off", lock, sleep, hibernate, restart, @"shut-down", ask };
+/// How the AI usage widget shows its numbers.
+pub const Meters = enum { round, bars };
 pub const Align = enum { left, center };
 
 /// Names map to the file by turning `_` into `.` once: `panel_size` is `panel.size`.
@@ -91,6 +93,13 @@ pub const Settings = struct {
     /// Plugged in, a shut laptop goes on working.
     power_lid_ac: Press = .@"screen-off",
     power_lid_battery: Press = .sleep,
+    /// AI services that may be checked, each only with the user's yes.
+    ai_claude: bool = false,
+    ai_codex: bool = false,
+    ai_copilot: bool = false,
+    /// Minutes between checks.
+    ai_every: i32 = 10,
+    ai_style: Meters = .round,
     apps_files: []const u8 = "penthouse",
     apps_terminal: []const u8 = "",
     apps_browser: []const u8 = "",
@@ -137,6 +146,7 @@ const limits = .{
     .mouse_speed = .{ -1, 1 },
     .cursor_size = .{ 12, 128 },
     .screen_off = .{ 0, 1440 },
+    .ai_every = .{ 5, 240 },
 };
 
 pub const Config = struct {

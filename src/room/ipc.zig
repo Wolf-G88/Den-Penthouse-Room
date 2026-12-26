@@ -120,6 +120,16 @@ fn command(cl: *Client, line: []const u8) void {
     } else if (eql(u8, verb, "fullscreen")) {
         view.focus(v, true);
         v.setFull(!v.full);
+    } else if (eql(u8, verb, "snap")) {
+        const p = std.meta.stringToEnum(view.Place, it.next() orelse "") orelse return send(cl, "error: which place?\n");
+        view.focus(v, true);
+        v.setPlace(p);
+    } else if (eql(u8, verb, "above")) {
+        v.above = !v.above;
+        view.focus(v, true);
+    } else if (eql(u8, verb, "end")) {
+        const pid = view.pidOf(v) orelse return send(cl, "error: its process is not known\n");
+        std.posix.kill(pid, std.posix.SIG.KILL) catch return send(cl, "error: it could not be ended\n");
     } else if (eql(u8, verb, "send")) {
         const n = std.fmt.parseInt(usize, it.next() orelse "", 10) catch return send(cl, "error: which desktop?\n");
         if (n >= 1) v.moveToDesk(n - 1);
@@ -192,7 +202,7 @@ fn state() ?[]u8 {
     for (ids.items) |v| {
         const skip = v.kind == .x11 and v.kind.x11.skip_taskbar;
         if (skip) continue;
-        o.print(gpa, "window {d} {d} {s}{s}{s}{s}.\t", .{ v.id, v.desk + 1, if (S.focused == v) "f" else "", if (v.minimized) "m" else "", if (v.urgent) "u" else "", if (v.place == .max) "x" else "" }) catch {};
+        o.print(gpa, "window {d} {d} {s}{s}{s}{s}{s}{s}.\t", .{ v.id, v.desk + 1, if (S.focused == v) "f" else "", if (v.minimized) "m" else "", if (v.urgent) "u" else "", if (v.place == .max) "x" else "", if (v.above) "a" else "", if (v.full) "w" else "" }) catch {};
         clean(&o, v.appId());
         o.append(gpa, '\t') catch {};
         clean(&o, v.title());

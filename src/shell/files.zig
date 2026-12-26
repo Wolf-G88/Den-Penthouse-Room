@@ -366,12 +366,24 @@ fn onTrash(t: []const u8, _: usize) void {
 const W = 420;
 const H = 168;
 const sure_do: wl.Do = .{ .draw = drawSure, .act = actSure, .key = keySure, .closed = pop.gone };
-var count: usize = 0;
+const Question = struct { sign: ?look.Sign = null, title: []const u8, lines: [2][]const u8, no: []const u8, yes: []const u8, go: *const fn () void };
+var question: Question = undefined;
+var said: [2][160]u8 = undefined;
 /// Starts on the button that keeps everything.
 var yes = false;
 pub fn askEmpty() void {
-    count = trashed();
+    const count = trashed();
     if (count == 0) return;
+    sure(.{ .title = "Empty the trash?", .lines = .{ if (count == 1) "One thing in it will be deleted for good." else std.fmt.bufPrint(&said[0], "{d} things in it will be deleted for good.", .{count}) catch "", "This can't be undone." }, .no = "Keep them", .yes = "Empty trash", .go = empty });
+}
+/// Asks before something that can't be undone.
+pub fn sure(q: Question) void {
+    question = q;
+    for (&question.lines, &said) |*l, *b| {
+        const n = @min(l.len, b.len);
+        std.mem.copyForwards(u8, b[0..n], l.*[0..n]);
+        l.* = b[0..n];
+    }
     yes = false;
     const o = panel.outHere() orelse return;
     const z = desk.sizeOf(o);
@@ -381,11 +393,10 @@ pub fn askEmpty() void {
 fn drawSure(s: *wl.Surf, p: *wl.Paint) void {
     const th = &look.th;
     look.card(p, .{ .w = s.w, .h = s.h }, true);
-    p.icon(.trash, 22, 24, 34, th.alert_shine);
-    _ = p.text(.{ .x = 74, .y = 16, .w = s.w - 90, .h = 28 }, "Empty the trash?", look.font() + 3, th.text, .{ .bold = true });
-    var b: [100]u8 = undefined;
-    _ = p.text(.{ .x = 74, .y = 48, .w = s.w - 90, .h = 24 }, if (count == 1) "One thing in it will be deleted for good." else std.fmt.bufPrint(&b, "{d} things in it will be deleted for good.", .{count}) catch "", look.font(), th.text, .{});
-    _ = p.text(.{ .x = 74, .y = 72, .w = s.w - 90, .h = 24 }, "This can't be undone.", look.font(), th.dim, .{});
+    if (question.sign) |g| look.sign(p, g, 22, 24, 34, th.alert_shine) else p.icon(.trash, 22, 24, 34, th.alert_shine);
+    _ = p.text(.{ .x = 74, .y = 16, .w = s.w - 90, .h = 28 }, question.title, look.font() + 3, th.text, .{ .bold = true });
+    _ = p.text(.{ .x = 74, .y = 48, .w = s.w - 90, .h = 24 }, question.lines[0], look.font(), th.text, .{});
+    _ = p.text(.{ .x = 74, .y = 72, .w = s.w - 90, .h = 24 }, question.lines[1], look.font(), th.dim, .{});
     const no: gfx.Rect = .{ .x = s.w - 292, .y = s.h - 52, .w = 130, .h = 36 };
     const go: gfx.Rect = .{ .x = s.w - 152, .y = s.h - 52, .w = 132, .h = 36 };
     const over_no = s.hit(no, 1, 0);
@@ -393,12 +404,12 @@ fn drawSure(s: *wl.Surf, p: *wl.Paint) void {
     if (over_no) yes = false;
     if (over_go) yes = true;
     for ([_]gfx.Rect{ no, go }, [_]bool{ !yes, yes }) |r, on| if (on) p.round(r.inset(-3), 9, th.accent);
-    look.button(p, no, "Keep them", .plain, over_no);
-    look.button(p, go, "Empty trash", .danger, over_go);
+    look.button(p, no, question.no, .plain, over_no);
+    look.button(p, go, question.yes, .danger, over_go);
 }
 fn actSure(_: *wl.Surf, id: u32, _: usize, _: u32) void {
     pop.close();
-    if (id == 2) empty();
+    if (id == 2) question.go();
 }
 fn keySure(s: *wl.Surf, k: wl.Key) void {
     switch (k.sym) {

@@ -361,13 +361,21 @@ pub fn tile(s: *Surf, p: *Paint, r: gfx.Rect, g: look.Sign, label: []const u8, o
     look.sign(p, g, r.x + 10, r.y + @divTrunc(r.h - 20, 2), 20, col);
     _ = p.text(.{ .x = r.x + 38, .y = r.y, .w = r.w - 42, .h = r.h }, label, look.font() - 1, col, .{ .bold = on });
 }
+pub fn held() usize {
+    return list.items.len;
+}
+pub fn clearAll() void {
+    while (list.items.len > 0) {
+        const n = list.items[list.items.len - 1];
+        closeCard(n, 2);
+        drop(n);
+    }
+    unseen = 0;
+    panel.redraw();
+}
 fn actList(s: *Surf, id: u32, arg: usize, _: u32) void {
     switch (id) {
-        1 => while (list.items.len > 0) {
-            const n = list.items[list.items.len - 1];
-            closeCard(n, 2);
-            drop(n);
-        },
+        1 => clearAll(),
         2 => setQuiet(!quiet),
         3 => room.send("do night", .{}),
         4 => if (byId(arg)) |n| {
