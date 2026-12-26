@@ -98,7 +98,7 @@ pub fn tryRun(line: []const u8) bool {
                 view.focus(v, true);
                 return true;
             };
-            S.spawn(std.fmt.bufPrint(&buf, "command -v {s} >/dev/null && exec {s}; for t in plasma-systemmonitor gnome-system-monitor mate-system-monitor xfce4-taskmanager; do command -v $t >/dev/null && exec $t; done; exec gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.Notify 'Den Penthouse Room' 'uint32 0' '' 'No task manager is installed' 'Den Task Manager is the one used here. Another can be chosen in Settings, Programs.' '@as []' '@a{{sv}} {{}}' 'int32 8000'", .{ name, cmd }) catch cmd);
+            S.spawn(std.fmt.bufPrint(&buf, "command -v {s} >/dev/null && exec {s}; for t in plasma-systemmonitor gnome-system-monitor mate-system-monitor xfce4-taskmanager; do command -v $t >/dev/null && exec $t; done; exec gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.Notify 'Den Penthouse Room' 'uint32 0' '' 'No task manager is installed' 'Den Task Manager is the one used here. Another can be chosen in Settings, Other programs.' '@as []' '@a{{sv}} {{}}' 'int32 8000'", .{ name, cmd }) catch cmd);
         },
         .close => if (f) |v| v.close(),
         .minimize => if (f) |v| v.setMinimized(true),

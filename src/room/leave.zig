@@ -7,6 +7,7 @@ const c = @import("c.zig").c;
 const S = @import("server.zig");
 const ipc = @import("ipc.zig");
 const main = @import("main.zig");
+const power = @import("power.zig");
 
 pub const Way = enum { logout, restart, @"shut-down" };
 var way: ?Way = null;
@@ -14,6 +15,9 @@ var timer: ?*c.wl_event_source = null;
 var ticks: u32 = 0;
 /// How long programs get before the user is told about them.
 const patience = 10;
+/// Behind the lock or a shut lid nobody sees the question. The power button
+/// still has to work there, so it goes ahead after 15 seconds.
+const unseen = 100;
 const step = 150;
 
 fn left() usize {
@@ -45,6 +49,10 @@ fn tick(_: ?*anyopaque) callconv(.c) c_int {
     }
     ticks += 1;
     if (ticks == patience) tell();
+    if (ticks >= unseen and (S.locked or power.inTheDark())) {
+        go();
+        return 0;
+    }
     _ = c.wl_event_source_timer_update(timer, step);
     return 0;
 }

@@ -1,3 +1,28 @@
+den-penthouse-room (0.1.18) unstable; urgency=low
+
+  * New widget: how much of your AI plans is used, for Claude, ChatGPT Codex
+    and GitHub Copilot, as round meters or bars, every 5, 10 or 30 minutes.
+    Each one is off until you allow it in Settings, AI usage.
+  * Right-click menus with what belongs to it for every item on the panel, for
+    programs and for title bars: always on top, halves and corners, choosing
+    a network, speaker or microphone, ending a program that hangs.
+  * Logging out, restarting and shutting down let programs ask about unsaved
+    work first, and show what is still open.
+  * A new screen resolution or scaling goes back by itself after 15 seconds
+    unless you keep it. Screens can show the same picture.
+  * New settings: startup programs, default programs, shortcuts recorded by
+    pressing them, keyboard layouts by name, accessibility.
+  * Screensaver, automatic lock and lock before sleep. All off at first.
+  * A magnifier, sticky keys, a switch for the keyboard layout on the panel,
+    and touch screens.
+  * Desktop icons: choose several with a frame or Ctrl, use the keyboard, drop
+    them on folders, on the trash or into programs.
+  * Start menu sorted into kinds, and it finds settings.
+  * Messages when the battery is low, when a program does not answer, and when
+    one can't be started. Volume for each program.
+
+ -- Wolf Tech <Wolf-G88@users.noreply.github.com>  Sat, 26 Dec 2026 09:30:00 -0600
+
 den-penthouse-room (0.1.17) unstable; urgency=low
 
   * Settings, Look, Wallpaper has a Browse button that finds a picture in any

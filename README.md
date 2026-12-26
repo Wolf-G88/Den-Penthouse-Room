@@ -4,7 +4,7 @@ A lean desktop for Linux by Wolf Tech, written in Zig. It is made to stand in
 for KDE Plasma: panel, start menu, widgets, notifications, settings, sound,
 network, screens. It starts nothing you did not ask for.
 
-This is version 0.1.17. It is young: please keep your present desktop installed
+This is version 0.1.18. It is young: please keep your present desktop installed
 while you try it. [What each version changed](pkg/changelog).
 
 ## Install
@@ -54,12 +54,18 @@ telemetry and no forced autostart.
 - Windows of one program share a button, or each has its own; drag them into any
   order, left or center
 - Icons by the clock can be shown, tucked behind an arrow, or switched off
-- Start menu with search
+- Start menu sorted into kinds; its search finds programs and settings
+- Every item, program and title bar has a right-click menu of its own
 
 **Desktop**
 - Icons and widgets stay where you put them
+- Choose several icons with a frame or Ctrl; drop them on folders, the trash or
+  into programs
 - Widgets: clock, system, a bar for each processor core, memory, disk, network
   speed
+- AI usage widget: how much of your Claude, ChatGPT Codex and GitHub Copilot
+  plans is used. It asks the programs you have signed in to, only the ones you
+  allow, every 5, 10 or 30 minutes
 
 **System**
 - Notifications with do not disturb, clipboard history, screenshots of the
@@ -68,7 +74,12 @@ telemetry and no forced autostart.
   night light
 - Power: what the power button, the sleep button and closing the lid do, plugged
   in and on battery
-- Display scaling and several monitors
+- Display scaling and several monitors, side by side or showing the same. A new
+  resolution goes back by itself unless you keep it
+- Logging out and shutting down let programs ask about unsaved work first
+- Startup programs, default programs and keyboard layouts, chosen from lists
+- Screensaver, automatic lock and lock before sleep, all off until you want them
+- Magnifier, sticky keys and starting the Orca screen reader
 - Lock screen with a picture of your choice; login without a password if you
   want it
 
@@ -82,7 +93,7 @@ telemetry and no forced autostart.
   can't run code.
 
 **How it is built**
-- About 16,400 lines of Zig on top of [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots) 0.19.2,
+- About 20,600 lines of Zig on top of [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots) 0.19.2,
   the C library that handles the low-level Wayland, graphics and input work
 - Two programs: `den-room` manages screens, windows and shortcuts;
   `den-room-shell` draws everything around the windows
@@ -90,8 +101,12 @@ telemetry and no forced autostart.
   jobs
 
 **Not there yet**
-- Touchpad gestures and VR headsets have code, but nobody has tried them on real
-  hardware
+- Touchpad gestures, touch screens and VR headsets have code, but nobody has
+  tried them on real hardware
+- Sharing one window instead of the whole screen, remote control, and other
+  languages than English
+- A screen reader can read programs, but not yet the desktop's own panel and
+  settings
 
 ## Good to know
 
@@ -106,6 +121,8 @@ telemetry and no forced autostart.
 | Print, Shift+Print | Screenshot, of an area |
 | Meta+V | Clipboard history |
 | Ctrl+Shift+Esc, Ctrl+Alt+Esc | Task manager |
+| Meta+Space | Next keyboard layout |
+| Meta+plus, minus, 0 | Magnifier: closer, further away, off |
 | Meta+L, Ctrl+Alt+Delete | Lock, power |
 | Ctrl+Alt+Backspace | Restart the shell. No window closes. |
 
@@ -128,7 +145,7 @@ front, so you can drop it there.
 
 Right-click an empty spot of the panel for the task manager. It opens
 [Den Task Manager](https://github.com/Wolf-G88/Den-Task-Manager); Settings,
-Programs can name another.
+Other programs can name another.
 
 Right-click an icon on the desktop to open it with another program, once or
 always, copy it, rename it or move it to the trash. The trash has Empty trash.
@@ -138,11 +155,14 @@ running; on battery it sleeps. Settings, Power changes that.
 
 There are 6 desktops to begin with. Settings, Desktop goes from 1 to 12.
 
-The lock screen shows the Wolf Tech logo. Settings, Programs can choose another
+The lock screen shows the Wolf Tech logo. Settings, Other programs can choose another
 picture. The speaker and microphone levels you had at logout come back at login.
 
 Title bars have three buttons: minimize, maximize or restore, and close. A
 double click on a title bar does the same as the middle one.
+
+Nothing starts at login by itself. Settings, Startup has the list, and shows the
+programs that asked to be on it.
 
 Everything can be changed in Settings, or by hand in `~/.config/den-room`:
 `room.conf`, `shortcuts.conf`, `themes/*.theme`. Changes apply when you save.
@@ -166,7 +186,7 @@ Needs Zig 0.15.2 and, on Debian or Ubuntu:
       libxkbcommon-dev libpixman-1-dev libegl-dev libgles-dev libgbm-dev \
       libudev-dev libseat-dev libinput-dev hwdata libexpat1-dev libffi-dev libxml2-dev \
       libxcb1-dev libxcb-composite0-dev libxcb-ewmh-dev libxcb-icccm4-dev \
-      libxcb-render0-dev libxcb-res0-dev libxcb-xfixes0-dev
+      libxcb-render0-dev libxcb-res0-dev libxcb-xfixes0-dev wayland-protocols
     zig build            # zig-out/bin
     zig build test
     pkg/make.sh          # dist/*.deb

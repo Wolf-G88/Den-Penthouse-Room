@@ -91,6 +91,10 @@ var closed = false;
 var done: Press = .nothing;
 var timer: ?*c.wl_event_source = null;
 
+/// The lid is shut and there is no other screen to look at.
+pub fn inTheDark() bool {
+    return closed and !output.another();
+}
 pub fn lid(shut: bool) void {
     if (shut == closed) return;
     closed = shut;

@@ -70,6 +70,7 @@ fn show(k: Kind, h: i32) void {
 pub fn leaving(what: []const u8) void {
     way = std.meta.stringToEnum(@TypeOf(way), what) orelse return drop(.leaving);
     pop.close();
+    drop(.hung);
     show(.leaving, tall());
 }
 fn tall() i32 {
@@ -100,7 +101,8 @@ pub fn moved() void {
     }
 }
 pub fn stuck(id: u32) void {
-    if (room.window(id) == null) return;
+    // The question about leaving is about this program already.
+    if (room.window(id) == null or up[@intFromEnum(Kind.leaving)] != null) return;
     hung = id;
     show(.hung, 164);
 }

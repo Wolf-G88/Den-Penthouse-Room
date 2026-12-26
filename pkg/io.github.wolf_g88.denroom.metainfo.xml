@@ -38,6 +38,11 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.18" date="2026-12-26">
+      <description>
+        <p>A widget shows how much of your AI plans you have used. Every item on the panel has its own right-click menu. New settings pages for startup programs, default programs, shortcuts, keyboard layouts and accessibility, a screensaver, and a question before unsaved work is lost.</p>
+      </description>
+    </release>
     <release version="0.1.17" date="2026-12-25">
       <description>
         <p>Use any picture as your background: Browse in Settings finds it in any folder, and more kinds of pictures work, such as WebP.</p>

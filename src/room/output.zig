@@ -417,7 +417,7 @@ fn own(o: *Output) bool {
 }
 /// Whether there is a screen besides the laptop's own.
 pub fn another() bool {
-    for (S.outputs.items) |o| if (!own(o) and c.wlr_output_layout_get(S.layout, o.out) != null) return true;
+    for (S.outputs.items) |o| if (!own(o) and (o.twin or c.wlr_output_layout_get(S.layout, o.out) != null)) return true;
     return false;
 }
 /// Switches only the laptop's own screen, for the lid.
