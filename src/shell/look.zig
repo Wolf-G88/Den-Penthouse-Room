@@ -143,7 +143,7 @@ pub fn level(v: f32) u32 {
     return if (v > 0.85) th.alert_shine else th.accent;
 }
 
-pub const Sign = enum { speaker, mute, wifi, wired, nonet, bluetooth, clipboard, bell, battery, power, moon, gear, terminal, globe, camera, paw, lock, restart, logout, sleep, mic, screen, pulse };
+pub const Sign = enum { speaker, mute, wifi, wired, nonet, bluetooth, clipboard, bell, battery, power, moon, gear, terminal, globe, camera, paw, lock, restart, logout, sleep, mic, screen, pulse, pointer };
 /// Signs the file manager has no icon for, on the same 24 by 24 grid.
 pub fn sign(p: *Paint, s: Sign, x: i32, y: i32, size: i32, col: u32) void {
     const k = @as(f32, @floatFromInt(size)) / 24;
@@ -250,6 +250,7 @@ pub fn sign(p: *Paint, s: Sign, x: i32, y: i32, size: i32, col: u32) void {
             arc(p, ox + 12 * k, oy + 11 * k, 3 * k, 0, 180, lw, col);
             arc(p, ox + 12 * k, oy + 11 * k, 7 * k, 0, 180, lw, col);
         },
+        .pointer => L.go(p, ox, oy, k, &.{ .{ 6, 3, 6, 18.5 }, .{ 6, 3, 17.5, 14 }, .{ 17.5, 14, 11, 14.5 }, .{ 11, 14.5, 6, 18.5 }, .{ 11, 14.5, 14.2, 21 } }, col),
         .screen => gfx.icon(&p.cv, .desktop, p.n(x), p.n(y), p.n(size), col),
     }
 }

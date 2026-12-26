@@ -14,6 +14,7 @@ const clip = @import("clip.zig");
 const desk = @import("desk.zig");
 const files = @import("files.zig");
 const tasks = @import("tasks.zig");
+const remote = @import("remote.zig");
 const panel = @import("panel.zig");
 const main = @import("main.zig");
 const Surf = wl.Surf;
@@ -75,7 +76,7 @@ pub fn own(s: *Surf, x: i32, name: []const u8, n: usize) void {
 }
 fn ownNow() void {
     const a = pop.fresh();
-    const list = .{ .menu = start, .desk = desktops, .network = network, .sound = sound, .battery = battery, .clipboard = clipboard, .bell = bell, .clock = clock, .cpu = processor, .memory = memory, .speed = speed, .showdesktop = showDesktop, .layout = layout };
+    const list = .{ .menu = start, .desk = desktops, .network = network, .sound = sound, .battery = battery, .clipboard = clipboard, .bell = bell, .clock = clock, .cpu = processor, .memory = memory, .speed = speed, .showdesktop = showDesktop, .layout = layout, .remote = control };
     inline for (std.meta.fields(@TypeOf(list))) |f| if (std.mem.eql(u8, f.name, part)) {
         @field(list, f.name)(a);
         line();
@@ -305,6 +306,11 @@ fn layout(a: A) void {
 }
 fn toLayout(i: usize) void {
     room.send("do layout {d}", .{i});
+}
+/// Programs that use the mouse and keyboard right now.
+fn control(a: A) void {
+    remote.rows(a);
+    pop.add(.{ .label = "Remote control settings", .sign = .gear, .go = panel.openSettings, .arg = 10 });
 }
 fn showDesktop(_: A) void {
     pop.add(.{ .label = "Show desktop", .go = doing("show-desktop") });

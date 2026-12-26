@@ -19,6 +19,7 @@ const desk = @import("desk.zig");
 const tasks = @import("tasks.zig");
 const more = @import("more.zig");
 const main = @import("main.zig");
+const remote = @import("remote.zig");
 const common = @import("common");
 const gfx = common.gfx;
 const Surf = wl.Surf;
@@ -96,7 +97,7 @@ pub fn nextTo(s: *Surf, x: i32, w: i32) [2]i32 {
     return .{ x - @divTrunc(w, 2), if (top()) height() + 6 else z[1] };
 }
 
-const Id = enum(u32) { menu = 1, desk, task, tray, sound, network, battery, clipboard, bell, clock, cpu, memory, speed, showdesktop, arrow, layout, _ };
+const Id = enum(u32) { menu = 1, desk, task, tray, sound, network, battery, clipboard, bell, clock, cpu, memory, speed, showdesktop, arrow, layout, remote, _ };
 pub const task_id = @intFromEnum(Id.task);
 
 /// What can stand at the right end, in its usual order, and its name.
@@ -173,6 +174,8 @@ pub fn draw(s: *Surf, p: *Paint) void {
     if (!listed(right, "tray")) rx -= piece(s, p, "tray", rx, h, true, 0);
     // It also shows while something is dragged that could go there.
     if (anyHidden() or (if (drag) |d| d.on and d.id != task_id else false)) rx -= piece(s, p, "arrow", rx, h, true, 0);
+    // Whatever the user put on the panel, nobody else moves the mouse unseen.
+    if (remote.inControl()) rx -= piece(s, p, "remote", rx, h, true, 0);
     var x: i32 = 4;
     var jt = std.mem.tokenizeScalar(u8, look.cfg.s.panel_left, ' ');
     while (jt.next()) |name| x += piece(s, p, name, x, h, false, rx - 8);
@@ -522,6 +525,15 @@ fn piece(s: *Surf, p: *Paint, name: []const u8, x: i32, h: i32, right: bool, lim
         _ = p.text(r, layoutSign(), fs, th.panel_text, .{ .center = true, .bold = true });
         return w;
     }
+    if (eql(u8, name, "remote")) {
+        const w = slot + part(h, 8);
+        const r = place(x, w, h, right);
+        const hot = s.hit(r, @intFromEnum(Id.remote), 0);
+        const m = part(h, 9);
+        p.round(.{ .x = r.x + 2, .y = m, .w = w - 4, .h = h - 2 * m }, 6, if (hot) th.alert_shine else th.alert);
+        look.sign(p, .pointer, r.x + @divTrunc(w - small, 2), @divTrunc(h - small, 2), small, 0xffffff);
+        return w;
+    }
     if (eql(u8, name, "battery")) {
         const bt = sys.battery orelse return 0;
         const w = wide(name, h);
@@ -654,6 +666,7 @@ fn click(s: *Surf, id: u32, arg: usize, b: u32) void {
         .clock => @import("calendar.zig").toggle(s, mx),
         .layout => room.send("do layout next", .{}),
         .showdesktop => room.send("do show-desktop", .{}),
+        .remote => more.own(s, mx, "remote", 0),
         .arrow => openStrip(s, mx),
         else => {},
     }
@@ -863,6 +876,7 @@ fn showTip(_: usize) void {
         .bell => if (notify.unseen > 0) std.fmt.bufPrint(&tb, "{d} new notifications", .{notify.unseen}) catch "" else "Notifications",
         .clock => main.longDate(tb[0..48]),
         .layout => "Keyboard layout: click for the next one",
+        .remote => std.fmt.bufPrint(&tb, "{s} can use your {s}", .{ remote.firstName(), remote.firstUses() }) catch "Remote control is on",
         else => if (partOf(h.id)) |i| parts[i][1] else "",
     };
     if (t.len == 0) return;
@@ -908,6 +922,7 @@ pub fn openSettings(page: usize) void {
         7 => "programs",
         8 => "about",
         9 => "input",
+        10 => "remote",
         else => "",
     });
 }

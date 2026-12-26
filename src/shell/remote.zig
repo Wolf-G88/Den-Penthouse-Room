@@ -394,6 +394,7 @@ fn onPicture(m: ?*const bus.Msg, p: usize) void {
     }
     s.live = true;
     hands.take();
+    panel.redraw();
     std.log.info("remote control: {s} has started", .{nameOf(s)});
     var w: bus.Writer = .{ .a = gpa };
     defer w.b.deinit(gpa);
@@ -498,7 +499,10 @@ fn end(s: *Ses, tell: bool, other: bool) void {
     };
     if (tell) bus.session.emit(s.path, session, "Closed", "", "");
     if (other) bus.session.call(wlr_name, s.path, session, "Close", "", "", null, 0);
-    if (s.live) std.log.info("remote control: {s} has ended", .{nameOf(s)});
+    if (s.live) {
+        std.log.info("remote control: {s} has ended", .{nameOf(s)});
+        panel.redraw();
+    }
     for (all.items) |x| {
         if (x.live) break;
     } else hands.letGo();
@@ -512,6 +516,56 @@ fn end(s: *Ses, tell: bool, other: bool) void {
     gpa.destroy(s);
     if (waiting) next();
 }
+
+// The sign on the panel
+
+pub fn inControl() bool {
+    return firstLive() != null;
+}
+fn firstLive() ?*Ses {
+    for (all.items) |s| if (s.live) return s;
+    return null;
+}
+pub fn firstName() []const u8 {
+    return nameOf(firstLive() orelse return "A program");
+}
+pub fn firstUses() []const u8 {
+    return using((firstLive() orelse return "mouse and keyboard").kinds);
+}
+fn using(kinds: u32) []const u8 {
+    return switch (kinds) {
+        1 => "keyboard",
+        2 => "mouse",
+        else => "mouse and keyboard",
+    };
+}
+/// The menu of that sign: who it is, and a way to end it.
+pub fn rows(a: std.mem.Allocator) void {
+    for (all.items) |s| if (s.live) {
+        pop.add(.{ .label = std.fmt.allocPrint(a, "{s} is in control", .{nameOf(s)}) catch "A program is in control" });
+        pop.add(.{ .label = "Stop it now", .go = stop, .arg = @intFromPtr(s), .danger = true });
+        if (s.word.len > 0) pop.add(.{ .label = "Stop it, and ask next time", .go = stopAndAsk, .arg = @intFromPtr(s), .danger = true });
+        pop.add(.{ .label = "", .line = true });
+    };
+}
+/// It may have ended while the menu was open.
+fn still(p: usize) ?*Ses {
+    for (all.items) |s| if (@intFromPtr(s) == p) return s;
+    return null;
+}
+fn stop(p: usize) void {
+    end(still(p) orelse return, true, true);
+}
+fn stopAndAsk(p: usize) void {
+    const s = still(p) orelse return;
+    for (brief.items, 0..) |x, i| if (eql(u8, x, s.word)) {
+        gpa.free(brief.swapRemove(i));
+        break;
+    };
+    allowed.drop(s.word);
+    end(s, true, true);
+}
+
 /// The list of allowed programs may have changed: who is off it stops now.
 pub fn recheck() void {
     var i = all.items.len;
@@ -684,11 +738,7 @@ fn draw(s: *wl.Surf, p: *wl.Paint) void {
     look.sign(p, .screen, 22, 20, 32, th.alert_shine);
     _ = p.text(.{ .x = 70, .y = 14, .w = s.w - 86, .h = 28 }, if (a.ses != null) "Allow remote control?" else "Share a screen?", fs + 3, th.text, .{ .bold = true });
     var b: [200]u8 = undefined;
-    const line = if (a.ses) |x| std.fmt.bufPrint(&b, "{s} wants to {s}use your {s}.", .{ nameOf(x), if (a.starts) "" else "see your screen and ", switch (x.kinds) {
-        1 => "keyboard",
-        2 => "mouse",
-        else => "mouse and keyboard",
-    } }) catch "" else "A program wants to show a screen. Which one?";
+    const line = if (a.ses) |x| std.fmt.bufPrint(&b, "{s} wants to {s}use your {s}.", .{ nameOf(x), if (a.starts) "" else "see your screen and ", using(x.kinds) }) catch "" else "A program wants to show a screen. Which one?";
     var lines: [2][]const u8 = undefined;
     const n = pop.wrap(p, line, fs, s.w - 92, &lines);
     for (lines[0..n], 0..) |l, i| _ = p.text(.{ .x = 70, .y = 44 + @as(i32, @intCast(i)) * 24, .w = s.w - 86, .h = 24 }, l, fs, th.dim, .{});

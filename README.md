@@ -165,7 +165,8 @@ double click on a title bar does the same as the middle one.
 
 A program that wants to see the screen and use the mouse and keyboard has to be
 allowed first. Settings, Remote control lists the ones that needn't ask again and
-takes that back.
+takes that back. While a program is in control a red sign stands on the panel; click
+it to stop the program.
 
 Nothing starts at login by itself. Settings, Startup has the list, and shows the
 programs that asked to be on it.
