@@ -38,6 +38,11 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.20" date="2026-12-26">
+      <description>
+        <p>Programs such as one for a VR headset can show each open window on its own, live, after you allow it. A red sign on the panel shows while a program controls the mouse and keyboard, and stops it.</p>
+      </description>
+    </release>
     <release version="0.1.19" date="2026-12-26">
       <description>
         <p>Programs such as one for a VR headset can show the screen and use the mouse and keyboard, after you allow it. Screen sharing works with portal settings of your own, and asks which screen when there are several.</p>

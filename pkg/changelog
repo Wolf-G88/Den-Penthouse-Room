@@ -1,3 +1,16 @@
+den-penthouse-room (0.1.20) unstable; urgency=low
+
+  * Programs, such as one for a VR headset, can show each open window on its
+    own, live, also while it is covered, minimized or on another desktop. A
+    question opens first, and can be remembered for that program. Settings,
+    Remote control lists those programs and takes the permission back.
+  * New lines on the socket, "places" and "watch-places", say where each window
+    is, how large it is and which one is in use.
+  * A red sign stands on the panel while a program is in remote control. Click
+    it to stop the program.
+
+ -- Wolf Tech <Wolf-G88@users.noreply.github.com>  Sat, 26 Dec 2026 14:00:00 -0600
+
 den-penthouse-room (0.1.19) unstable; urgency=low
 
   * Remote control through the standard desktop portal: a program, such as one

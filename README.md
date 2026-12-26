@@ -4,7 +4,7 @@ A lean desktop for Linux by Wolf Tech, written in Zig. It is made to stand in
 for KDE Plasma: panel, start menu, widgets, notifications, settings, sound,
 network, screens. It starts nothing you did not ask for.
 
-This is version 0.1.19. It is young: please keep your present desktop installed
+This is version 0.1.20. It is young: please keep your present desktop installed
 while you try it. [What each version changed](pkg/changelog).
 
 ## Install
@@ -79,6 +79,8 @@ telemetry and no forced autostart.
 - Logging out and shutting down let programs ask about unsaved work first
 - Screen sharing, and remote control for programs that use the standard desktop
   portal, such as one for a VR headset. A question opens first
+- Live pictures of single windows for such programs, also of windows that are
+  covered, minimized or on another desktop. A question opens first here too
 - Startup programs, default programs and keyboard layouts, chosen from lists
 - Screensaver, automatic lock and lock before sleep, all off until you want them
 - Magnifier, sticky keys and starting the Orca screen reader
