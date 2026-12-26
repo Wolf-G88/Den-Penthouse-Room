@@ -533,26 +533,42 @@ pub const View = struct {
         input.refreshPointer();
         ipc.changed();
     }
+    /// Its place, with the size it was last asked to have. Programs follow
+    /// later, and not always to the pixel.
+    fn asked(v: *View) Box {
+        var b = v.box;
+        if (v.kind == .xdg and v.kind.xdg.scheduled.width > 0) {
+            b.width = v.kind.xdg.scheduled.width;
+            b.height = v.kind.xdg.scheduled.height;
+        }
+        return b;
+    }
+    /// Still where a smaller screen put it.
+    fn untouched(v: *View) bool {
+        return v.shrunk[1].width > 0 and std.meta.eql(v.shrunk[1], v.asked());
+    }
     /// A screen that became smaller must not leave a window's far side, and
     /// the buttons on it, out of reach.
     fn shrink(v: *View) void {
         if (!v.mapped or v.loose()) return;
-        const o = v.output() orelse return;
         const t = v.barH();
-        // Not touched since: it grows back when there is room again.
-        const again = v.shrunk[1].width > 0 and std.meta.eql(v.shrunk[1], v.box);
-        const from = if (again) v.shrunk[0] else v.box;
+        // Not touched since: it goes back when there is room again, also to
+        // a screen that was gone.
+        const again = v.untouched();
+        const from = if (again) v.shrunk[0] else v.asked();
+        const back = if (again) screenOf(from) else null;
+        const o = back orelse v.output() orelse return;
         var to = from;
         to.width = @min(from.width, o.work.width);
         to.height = @min(from.height, o.work.height - t);
         if (to.width < 100 or to.height < 60) return;
-        if (to.width != from.width or to.height != from.height) {
+        if (to.width != from.width or to.height != from.height or (again and back == null)) {
             to.x = std.math.clamp(from.x, o.work.x, o.work.x + o.work.width - to.width);
             to.y = std.math.clamp(from.y, o.work.y + t, o.work.y + o.work.height - to.height);
         }
-        if (std.meta.eql(to, v.box)) return;
+        if (std.meta.eql(to, v.asked())) return;
         v.setBox(to);
-        v.shrunk = if (std.meta.eql(to, from)) std.mem.zeroes([2]S.Box) else .{ from, v.box };
+        v.shrunk = if (std.meta.eql(to, from)) std.mem.zeroes([2]S.Box) else .{ from, v.asked() };
     }
     /// New windows open in the middle, stepping down and right when that
     /// spot is taken. X11 programs that remember a place get it.
@@ -858,6 +874,11 @@ pub fn rearrange() void {
         v.redraw();
     }
 }
+/// The screen the title of a window at `b` is on.
+fn screenOf(b: S.Box) ?*Output {
+    const o: *c.wlr_output = c.wlr_output_layout_output_at(S.layout, @floatFromInt(b.x + @divTrunc(b.width, 2)), @floatFromInt(b.y + 1)) orelse return null;
+    return @ptrCast(@alignCast(o.data));
+}
 /// Brings windows back from a screen that is gone or a desktop that no
 /// longer exists.
 pub fn rescue() void {
@@ -867,15 +888,18 @@ pub fn rescue() void {
             v.desk = S.desks() - 1;
             v.refresh();
         }
-        const mid = c.wlr_output_layout_output_at(S.layout, @floatFromInt(v.box.x + @divTrunc(v.box.width, 2)), @floatFromInt(v.box.y + 1));
-        if (mid != null) continue;
+        if (screenOf(v.box) != null) continue;
+        const was = if (v.untouched()) v.shrunk[0] else v.box;
         const o = S.outputs.items[0];
         v.box.x = o.work.x + 40;
         v.box.y = o.work.y + 60;
         v.saved.x = v.box.x;
         v.saved.y = v.box.y;
         v.keepOnScreen();
-        if (v.full or v.place != .free) v.applyPlace() else v.setBox(v.box);
+        if (v.full or v.place != .free) v.applyPlace() else {
+            v.setBox(v.box);
+            v.shrunk = .{ was, v.asked() };
+        }
     }
     if (S.desk >= S.desks()) showDesk(S.desks() - 1);
 }
