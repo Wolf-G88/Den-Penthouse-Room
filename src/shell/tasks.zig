@@ -336,7 +336,12 @@ pub fn winsOf(key: []const u8) []const u32 {
 /// The installed program behind a pin or a button.
 pub fn appOf(key: []const u8) ?*apps.App {
     const eql = std.mem.eql;
-    if (eql(u8, key, "settings") or eql(u8, key, "terminal") and look.cfg.s.apps_terminal.len == 0) return null;
+    if (eql(u8, key, "settings")) return null;
+    // The same ones, in the same order, as when it is opened.
+    if (eql(u8, key, "terminal") and look.cfg.s.apps_terminal.len == 0) {
+        for ([_][]const u8{ "foot", "konsole", "kitty", "alacritty", "gnome-terminal", "ptyxis", "xfce4-terminal", "xterm" }) |t| if (apps.ofWindow(t)) |x| return x;
+        return null;
+    }
     const b = look.cfg.s.apps_browser;
     const id = if (eql(u8, key, "files")) program(look.cfg.s.apps_files) else if (eql(u8, key, "terminal")) program(look.cfg.s.apps_terminal) else if (eql(u8, key, "browser")) (if (b.len > 0) program(b) else browser_name) else key;
     if (id.len == 0) return null;

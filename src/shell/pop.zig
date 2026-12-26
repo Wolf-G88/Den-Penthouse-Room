@@ -28,8 +28,11 @@ var closed_do: ?*const wl.Do = null;
 
 const catch_do: wl.Do = .{ .draw = drawNothing, .press = onOutside, .closed = catcherGone };
 fn drawNothing(_: *Surf, _: *Paint) void {}
-fn onOutside(_: *Surf, _: u32, _: f32, _: f32) void {
+fn onOutside(s: *Surf, b: u32, x: f32, y: f32) void {
+    const out = s.o.out;
     close();
+    // From one right-click menu of the panel straight to the next.
+    if (b == c.BTN_RIGHT) if (out) |o| panel.through(o, x, y);
 }
 fn catcherGone(_: *Surf) void {
     catcher = null;

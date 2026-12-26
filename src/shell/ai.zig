@@ -396,13 +396,15 @@ pub fn says(i: usize) []const u8 {
         .missing => std.fmt.bufPrint(&S.b, "{s} is not installed", .{p}),
         .signed_out => std.fmt.bufPrint(&S.b, "{s} is not signed in", .{p}),
         .no_right => std.fmt.bufPrint(&S.b, "GitHub needs your yes: sign in again", .{}),
-        .no_plan => std.fmt.bufPrint(&S.b, "No plan limits to show", .{}),
+        .no_plan => if (i == 0) std.fmt.bufPrint(&S.b, "Claude Code has no plan signed in", .{}) else std.fmt.bufPrint(&S.b, "No plan limits to show", .{}),
         .old => std.fmt.bufPrint(&S.b, "{s} is too old, please update it", .{p}),
         .failed => std.fmt.bufPrint(&S.b, "It could not be read", .{}),
     }) catch "";
 }
 pub fn wantsSignIn(i: usize) bool {
-    return all[i].on and (all[i].state == .signed_out or all[i].state == .no_right);
+    const s = all[i].state;
+    // Signed out, Claude Code tells nothing but costs of zero.
+    return all[i].on and (s == .signed_out or s == .no_right or (i == 0 and s == .no_plan));
 }
 
 // The widget, 300 wide
