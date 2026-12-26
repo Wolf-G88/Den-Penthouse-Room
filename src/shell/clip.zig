@@ -153,6 +153,7 @@ fn add(t: []const u8) void {
 }
 /// The last text that was copied.
 pub fn newest() []const u8 {
+    for (kept.items) |k| if (k.form == 0) return k.data;
     return if (list.items.len > 0) list.items[0] else "";
 }
 /// Makes `d` the copied thing.

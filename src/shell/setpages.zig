@@ -397,7 +397,7 @@ pub fn readDefaults() void {
         \\ echo "K $1"
         \\ echo "D $(xdg-mime query default "$2" 2>/dev/null)"
         \\ (IFS=:; for i in ${XDG_DATA_HOME:-$HOME/.local/share} ${XDG_DATA_DIRS:-/usr/local/share:/usr/share}; do
-        \\  awk -v k="$2=" 'index($0, k) == 1 { n = split(substr($0, length(k) + 1), x, ";"); for (j = 1; j <= n; j++) if (x[j] != "") print "C " x[j] }' "$i/applications/mimeinfo.cache" 2>/dev/null
+        \\  grep -RlsE --include='*.desktop' "^MimeType=(.*;)?$2(;|\$)" "$i/applications" | while read -r f; do f=${f#"$i/applications/"}; echo "C $f" | tr / -; done
         \\ done)
         \\}
         \\
@@ -437,7 +437,7 @@ fn choose(i: usize) void {
         \\id={s}.desktop; l=
         \\for m in {s}; do
         \\ (IFS=:; for i in ${{XDG_DATA_HOME:-$HOME/.local/share}} ${{XDG_DATA_DIRS:-/usr/local/share:/usr/share}}; do
-        \\  awk -v k="$m=" -v id=";$id;" 'index($0, k) == 1 && index(";" substr($0, length(k) + 1) ";", id) {{ f = 1 }} END {{ exit !f }}' "$i/applications/mimeinfo.cache" 2>/dev/null && exit 0
+        \\  grep -RlsE --include='*.desktop' "^MimeType=(.*;)?$m(;|\$)" "$i/applications" | while read -r f; do echo "${{f#"$i/applications/"}}" | tr / -; done | grep -qxF "$id" && exit 0
         \\ done; exit 1) && l="$l $m"
         \\done
         \\mkdir -p "${{XDG_CONFIG_HOME:-$HOME/.config}}"

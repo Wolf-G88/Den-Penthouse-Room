@@ -193,6 +193,20 @@ pub const Line = struct {
                 l.put(k.text);
                 return true;
             },
+            c.XKB_KEY_c, c.XKB_KEY_C, c.XKB_KEY_x, c.XKB_KEY_X => {
+                if (!k.mods.ctrl) {
+                    l.put(k.text);
+                    return true;
+                }
+                // Only the whole text can be marked in these boxes.
+                const t = l.t.items[0 .. l.t.items.len - if (l.all) l.tail else 0];
+                if (t.len == 0) return false;
+                clip.give(t, .text);
+                if (k.sym != c.XKB_KEY_x and k.sym != c.XKB_KEY_X) return false;
+                l.all = true;
+                l.wipe();
+                return true;
+            },
             c.XKB_KEY_v, c.XKB_KEY_V => {
                 l.put(if (k.mods.ctrl) std.mem.sliceTo(std.mem.trim(u8, clip.newest(), " \r\n\t"), '\n') else k.text);
                 return true;

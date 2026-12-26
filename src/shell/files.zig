@@ -181,7 +181,7 @@ pub fn openWith(p: []const u8, xy: [2]i32) void {
         \\IFS=:
         \\for k in "$t" $u; do
         \\ for i in ${{XDG_DATA_HOME:-$HOME/.local/share}} ${{XDG_DATA_DIRS:-/usr/local/share:/usr/share}}; do
-        \\  awk -v k="$k=" 'index($0, k) == 1 {{ n = split(substr($0, length(k) + 1), x, ";"); for (j = 1; j <= n; j++) if (x[j] != "") print x[j] }}' "$i/applications/mimeinfo.cache" 2>/dev/null
+        \\  grep -RlsE --include='*.desktop' "^MimeType=(.*;)?$k(;|\$)" "$i/applications" | while read -r f; do echo "${{f#"$i/applications/"}}" | tr / -; done
         \\ done
         \\done
     ;
