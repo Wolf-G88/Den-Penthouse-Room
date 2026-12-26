@@ -63,6 +63,7 @@ pub const View = struct {
     l_title: c.wl_listener = zero,
     l_app: c.wl_listener = zero,
     l_deco_mode: c.wl_listener = zero,
+    l_ping: c.wl_listener = zero,
     l_deco_gone: c.wl_listener = zero,
     // X11 only
     l_assoc: c.wl_listener = zero,
@@ -303,7 +304,22 @@ pub const View = struct {
         if (S.focused == v and n != S.desk) focusTop();
         ipc.changed();
     }
+    /// Asks whether the program is still listening. If no answer comes the
+    /// shell asks the user what to do.
+    pub fn ping(v: *View) void {
+        if (!v.mapped or v.loose()) return;
+        switch (v.kind) {
+            .xdg => |x| c.wlr_xdg_surface_ping(x.base),
+            .x11 => |x| if (answers(x)) c.wlr_xwayland_surface_ping(x),
+        }
+    }
+    fn onHung(v: *View, _: ?*anyopaque) void {
+        if (!v.mapped) return;
+        var b: [40]u8 = undefined;
+        ipc.tell(std.fmt.bufPrint(&b, "do hung {d}", .{v.id}) catch return);
+    }
     pub fn close(v: *View) void {
+        v.ping();
         switch (v.kind) {
             .xdg => |x| c.wlr_xdg_toplevel_send_close(x),
             .x11 => |x| c.wlr_xwayland_surface_close(x),
@@ -495,6 +511,7 @@ pub const View = struct {
         v.keepOnScreen();
         v.saved = v.box;
         v.setBox(v.box);
+        v.shrink();
         // Programs that remember a size also remember a full one. That is a
         // maximized window, with a smaller size to go back to.
         const full_size = v.fills();
@@ -513,6 +530,21 @@ pub const View = struct {
         if (v.desk == S.desk) focus(v, true) else v.urgent = true;
         input.refreshPointer();
         ipc.changed();
+    }
+    /// A screen that became smaller must not leave a window's far side, and
+    /// the buttons on it, out of reach.
+    fn shrink(v: *View) void {
+        if (!v.mapped or v.loose()) return;
+        const o = v.output() orelse return;
+        const t = v.barH();
+        const w = @min(v.box.width, o.work.width);
+        const h = @min(v.box.height, o.work.height - t);
+        if (w < 100 or h < 60 or (w == v.box.width and h == v.box.height)) return;
+        v.box.width = w;
+        v.box.height = h;
+        v.box.x = std.math.clamp(v.box.x, o.work.x, o.work.x + o.work.width - w);
+        v.box.y = std.math.clamp(v.box.y, o.work.y + t, o.work.y + o.work.height - h);
+        v.setBox(v.box);
     }
     /// New windows open in the middle, stepping down and right when that
     /// spot is taken. X11 programs that remember a place get it.
@@ -814,7 +846,7 @@ pub fn byId(id: u32) ?*View {
 /// Puts windows back in place after screens or panels changed.
 pub fn rearrange() void {
     for (S.views.items) |v| {
-        if (v.full or v.place != .free) v.applyPlace();
+        if (v.full or v.place != .free) v.applyPlace() else v.shrink();
         v.redraw();
     }
 }
@@ -962,6 +994,7 @@ fn onTop(_: *@TypeOf(links), d: ?*anyopaque) void {
     hook(v, "l_max", &x.events.request_maximize, View.onMax);
     hook(v, "l_full", &x.events.request_fullscreen, View.onFull);
     hook(v, "l_min", &x.events.request_minimize, View.onMin);
+    hook(v, "l_ping", &x.base.*.events.ping_timeout, View.onHung);
     hook(v, "l_move", &x.events.request_move, View.onMove);
     hook(v, "l_resize", &x.events.request_resize, View.onResize);
     hook(v, "l_title", &x.events.set_title, View.onTitle);
@@ -996,6 +1029,7 @@ fn onReady(_: *@TypeOf(links), _: ?*anyopaque) void {
 fn onX11(_: *@TypeOf(links), d: ?*anyopaque) void {
     const x: *c.wlr_xwayland_surface = @ptrCast(@alignCast(d));
     const v = View.create(.{ .x11 = x }) orelse return;
+    hook(v, "l_ping", &x.events.ping_timeout, View.onHung);
     hook(v, "l_assoc", &x.events.associate, View.onAssoc);
     hook(v, "l_dissoc", &x.events.dissociate, View.onDissoc);
     hook(v, "l_destroy", &x.events.destroy, View.onDestroy);
@@ -1011,6 +1045,22 @@ fn onX11(_: *@TypeOf(links), d: ?*anyopaque) void {
     hook(v, "l_active", &x.events.request_activate, View.onActive);
     hook(v, "l_hints", &x.events.set_hints, View.onHints);
     hook(v, "l_decor", &x.events.set_decorations, View.onDecor);
+}
+
+var ping_atom: c.xcb_atom_t = 0;
+/// Whether an X11 program says it answers when asked if it still works.
+fn answers(x: *c.wlr_xwayland_surface) bool {
+    if (ping_atom == 0) {
+        const con = c.wlr_xwayland_get_xwm_connection(S.xwayland orelse return false) orelse return false;
+        const name = "_NET_WM_PING";
+        const r = c.xcb_intern_atom_reply(con, c.xcb_intern_atom(con, 1, name.len, name), null) orelse return false;
+        defer std.c.free(r);
+        ping_atom = r.*.atom;
+        if (ping_atom == 0) return false;
+    }
+    if (x.protocols == null) return false;
+    for (x.protocols[0..x.protocols_len]) |a| if (a == ping_atom) return true;
+    return false;
 }
 
 /// A button face like brushed, painted metal: light from above, a bright

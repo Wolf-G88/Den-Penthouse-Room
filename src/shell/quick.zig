@@ -32,6 +32,9 @@ const W = 360;
 pub const Row = struct { a: []const u8 = "", b: []const u8 = "", on: bool = false, lock: bool = false, n: i32 = 0 };
 var arena: std.heap.ArenaAllocator = .init(gpa);
 pub var sinks: []Row = &.{};
+/// Programs that play something right now, each with its own volume.
+const Voice = struct { id: u32, name: []const u8 = "", muted: bool = false, v: f32 = 1 };
+var voices: []Voice = &.{};
 /// What can be recorded with; only read for the right-click menu.
 pub var mics: []Row = &.{};
 pub var nets: []Row = &.{};
@@ -73,6 +76,58 @@ const get_sound =
 const get_sinks =
     \\command -v pactl >/dev/null && { echo "D $(pactl get-default-sink)"; pactl list sinks | sed -n 's/^\tName: /N /p;s/^\tDescription: /T /p'; }
 ;
+const get_voices =
+    \\command -v pactl >/dev/null && LC_ALL=C pactl list sink-inputs | sed -n 's/^Sink Input #/I /p;s/^\tMute: /M /p;s/^\tVolume: [^%]* \([0-9]*\)%.*/V \1/p;s/^\t\tapplication.name = "\(.*\)"$/A \1/p'
+;
+fn readVoices(_: usize) void {
+    if (kind != .sound or !pop.isOpen(&do)) return;
+    run.ask(get_voices, "", 0, onVoices);
+}
+fn onVoices(t: []const u8, _: usize) void {
+    if (kind != .sound or !pop.isOpen(&do)) return;
+    // Come and go while this is open.
+    run.after(2000, readVoices, 0);
+    // The mouse holds one of them.
+    if (std.time.milliTimestamp() - voice_set < 700) return;
+    voices = parseVoices(arena.allocator(), t);
+    redraw();
+}
+fn parseVoices(a: std.mem.Allocator, t: []const u8) []Voice {
+    var o: std.ArrayList(Voice) = .empty;
+    var it = std.mem.tokenizeScalar(u8, t, '\n');
+    while (it.next()) |l| {
+        if (l.len < 3) continue;
+        const v = l[2..];
+        if (l[0] == 'I') {
+            o.append(a, .{ .id = std.fmt.parseInt(u32, v, 10) catch continue }) catch break;
+            continue;
+        }
+        if (o.items.len == 0) continue;
+        const x = &o.items[o.items.len - 1];
+        switch (l[0]) {
+            'M' => x.muted = std.mem.eql(u8, v, "yes"),
+            'V' => x.v = (std.fmt.parseFloat(f32, v) catch 100) / 100,
+            'A' => x.name = a.dupe(u8, v) catch "",
+            else => {},
+        }
+    }
+    return o.items;
+}
+test parseVoices {
+    var ar = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer ar.deinit();
+    const v = parseVoices(ar.allocator(), "I 42\nM no\nV 50\nA Firefox\nI 7\nM yes\nV 100\n");
+    try std.testing.expectEqual(@as(usize, 2), v.len);
+    try std.testing.expectEqualStrings("Firefox", v[0].name);
+    try std.testing.expect(v[0].v == 0.5 and v[1].muted and v[1].id == 7);
+}
+var voice_set: i64 = 0;
+fn putVoice(i: usize) void {
+    if (i >= voices.len) return;
+    voice_set = std.time.milliTimestamp();
+    const x = voices[i];
+    cmd("pactl set-sink-input-volume {d} {d}%; pactl set-sink-input-mute {d} {d}", .{ x.id, @as(i32, @intFromFloat(@round(x.v * 100))), x.id, @intFromBool(x.muted) });
+}
 fn readSound(all: bool) void {
     run.ask(if (all) get_sound ++ get_sinks else get_sound, "", 0, onSound);
 }
@@ -303,6 +358,7 @@ const do: wl.Do = .{ .draw = draw, .act = act, .slide = slide, .key = key, .whee
 fn startOver() void {
     _ = arena.reset(.retain_capacity);
     sinks = &.{};
+    voices = &.{};
     mics = &.{};
     nets = &.{};
     devs = &.{};
@@ -470,7 +526,10 @@ pub fn toggle(k: Kind, s: *Surf, mx: i32) void {
     kind = k;
     startOver();
     switch (k) {
-        .sound => readSound(true),
+        .sound => {
+            readSound(true);
+            run.after(50, readVoices, 0);
+        },
         .network => {
             readNet();
             readBt();
@@ -483,7 +542,7 @@ pub fn toggle(k: Kind, s: *Surf, mx: i32) void {
     }
     const at = panel.nextTo(s, mx, W);
     _ = pop.open(.{ .name = "den-room-quick", .do = &do, .w = W, .h = switch (k) {
-        .sound => 370,
+        .sound => 450,
         .network => 470,
         .power => 280,
     }, .out = s.o.out }, at[0], at[1]);
@@ -537,10 +596,29 @@ fn draw(s: *Surf, p: *Paint) void {
             _ = p.text(.{ .x = 20, .y = 170, .w = 200, .h = 24 }, "Play through", look.font() - 1, th.accent, .{ .bold = true });
             if (sinks.len == 0) _ = p.text(.{ .x = 20, .y = 196, .w = s.w - 40, .h = 30 }, "No sound device was found", look.font(), th.dim, .{});
             var y: i32 = 196;
-            for (sinks, 0..) |r, i| {
-                if (y + 34 > s.h - 10) break;
-                row(s, p, y, 5, i, r.a, null, r.on, "");
-                y += 36;
+            const extra: usize = if (voices.len > 0) voices.len + 1 else 0;
+            const fits: usize = @intCast(@max(1, @divTrunc(s.h - y - 10, 38)));
+            scroll = @min(scroll, (sinks.len + extra) -| fits);
+            for (scroll..sinks.len + extra) |i| {
+                if (y + 34 > s.h - 8) break;
+                if (i < sinks.len) row(s, p, y, 5, i, sinks[i].a, null, sinks[i].on, "") else if (i == sinks.len) {
+                    _ = p.text(.{ .x = 20, .y = y + 8, .w = 200, .h = 24 }, "Programs", look.font() - 1, th.accent, .{ .bold = true });
+                } else {
+                    const k = i - sinks.len - 1;
+                    const x = voices[k];
+                    const left: gfx.Rect = .{ .x = 12, .y = y, .w = 130, .h = 36 };
+                    if (s.hit(left, 8, k)) look.lit(p, left, false);
+                    look.sign(p, if (x.muted) .mute else .speaker, 18, y + 9, 18, if (x.muted) th.dim else th.accent);
+                    _ = p.text(.{ .x = 42, .y = y, .w = 98, .h = 36 }, if (x.name.len > 0) x.name else "A program", look.font() - 1, th.text, .{});
+                    const b: gfx.Rect = .{ .x = 150, .y = y + 12, .w = s.w - 220, .h = 12 };
+                    const top = @max(1, x.v);
+                    look.soundBar(p, b, x.v, top, if (x.muted) th.dim else th.accent);
+                    p.round(.{ .x = b.x + @as(i32, @intFromFloat(@as(f32, @floatFromInt(b.w)) * std.math.clamp(x.v / top, 0, 1))) - 4, .y = y + 7, .w = 8, .h = 22 }, 3, th.text);
+                    s.slider(.{ .x = b.x, .y = y, .w = b.w, .h = 36 }, 7, k);
+                    var pb: [8]u8 = undefined;
+                    _ = p.text(.{ .x = s.w - 64, .y = y, .w = 46, .h = 36 }, std.fmt.bufPrint(&pb, "{d:.0}%", .{x.v * 100}) catch "", look.font(), th.dim, .{ .right = true });
+                }
+                y += 38;
             }
         },
         .network => {
@@ -626,8 +704,15 @@ fn row(s: *Surf, p: *Paint, y: i32, id: u32, i: usize, label: []const u8, g: ?lo
     _ = p.text(.{ .x = r.x + @as(i32, if (g != null) 38 else 12), .y = y, .w = r.w - 130, .h = 34 }, label, look.font(), col, .{ .bold = on });
     _ = p.text(.{ .x = r.x + r.w - 90, .y = y, .w = 80, .h = 34 }, note, look.font() - 2, if (on) col else look.th.dim, .{ .right = true });
 }
-fn slide(_: *Surf, id: u32, _: usize, v: f32) void {
+fn slide(_: *Surf, id: u32, arg: usize, v: f32) void {
     switch (id) {
+        7 => if (arg < voices.len) {
+            voices[arg].v = v;
+            voices[arg].muted = false;
+            voice_set = std.time.milliTimestamp();
+            run.cancel(putVoice, arg);
+            run.after(40, putVoice, arg);
+        },
         2 => {
             // Easy to stop at exactly 100%.
             const to = v * most();
@@ -688,6 +773,10 @@ fn act(s: *Surf, id: u32, arg: usize, _: u32) void {
             putMic();
         },
         5 => pickSink(arg),
+        8 => if (arg < voices.len) {
+            voices[arg].muted = !voices[arg].muted;
+            putVoice(arg);
+        },
         6 => @import("main.zig").save("sound.over_100", if (look.cfg.s.sound_over_100) "no" else "yes"),
         10 => tab = .wifi,
         11 => tab = .bluetooth,

@@ -9,6 +9,8 @@ const panel = @import("panel.zig");
 const desk = @import("desk.zig");
 const run = @import("run.zig");
 const main = @import("main.zig");
+const more = @import("setpages.zig");
+const Line = @import("save.zig").Line;
 const gfx = @import("common").gfx;
 const Surf = wl.Surf;
 const Paint = wl.Paint;
@@ -44,8 +46,41 @@ fn pulled(_: *Surf, r: gfx.Rect) void {
 fn fits(s: *Surf) void {
     scroll = @min(scroll, found.items.len -| rows(s));
 }
-var query: std.ArrayList(u8) = .empty;
+var query: Line = .{};
+/// Programs by their place in the list; from `pages` on, pages of Settings.
 var found: std.ArrayList(usize) = .empty;
+const pages = 1 << 20;
+/// The kinds programs are sorted into, by what they say about themselves.
+const Group = struct { name: []const u8, cats: []const []const u8 };
+const groups = [_]Group{
+    .{ .name = "All", .cats = &.{} },
+    .{ .name = "Internet", .cats = &.{"Network"} },
+    .{ .name = "Office", .cats = &.{"Office"} },
+    .{ .name = "Pictures", .cats = &.{"Graphics"} },
+    .{ .name = "Sound and video", .cats = &.{"AudioVideo"} },
+    .{ .name = "Games", .cats = &.{"Game"} },
+    .{ .name = "Learning", .cats = &.{ "Education", "Science" } },
+    .{ .name = "Programming", .cats = &.{"Development"} },
+    .{ .name = "System", .cats = &.{ "System", "Settings" } },
+    .{ .name = "Tools", .cats = &.{"Utility"} },
+    .{ .name = "Other", .cats = &.{} },
+};
+var group: usize = 0;
+fn within(x: *const apps.App, g: usize) bool {
+    if (g == 0) return true;
+    if (g == groups.len - 1) {
+        for (1..g) |k| if (within(x, k)) return false;
+        return true;
+    }
+    var it = std.mem.tokenizeScalar(u8, x.cats, ';');
+    while (it.next()) |w| for (groups[g].cats) |k| if (std.mem.eql(u8, w, k)) return true;
+    return false;
+}
+fn worth(i: usize) u32 {
+    return if (i >= pages) more.score(&more.findable[i - pages], query.t.items) else apps.score(&apps.list.items[i], query.t.items);
+}
+/// Where the list starts, under the kinds.
+var list_y: i32 = 66;
 var at: usize = 0;
 var scroll: usize = 0;
 
@@ -55,7 +90,8 @@ pub fn isOpen() bool {
 pub fn toggle() void {
     if (isOpen()) return pop.close();
     const o = panel.outHere() orelse return;
-    query.clearRetainingCapacity();
+    query.set("");
+    group = 0;
     // Read again each time, so a program installed a minute ago is there.
     apps.reload();
     filter();
@@ -67,15 +103,18 @@ fn filter() void {
     found.clearRetainingCapacity();
     at = 0;
     scroll = 0;
-    for (apps.list.items, 0..) |*x, i| if (apps.score(x, query.items) > 0) found.append(gpa, i) catch {};
-    if (query.items.len > 0) {
+    const typed = query.t.items.len > 0;
+    for (apps.list.items, 0..) |*x, i| if (apps.score(x, query.t.items) > 0 and (typed or within(x, group))) found.append(gpa, i) catch {};
+    if (typed) {
+        for (0..more.findable.len) |i| if (worth(pages + i) > 0) found.append(gpa, pages + i) catch {};
         std.mem.sort(usize, found.items, {}, struct {
             fn lt(_: void, x: usize, y: usize) bool {
-                return apps.score(&apps.list.items[x], query.items) > apps.score(&apps.list.items[y], query.items);
+                return worth(x) > worth(y);
             }
         }.lt);
         return;
     }
+    if (group != 0) return;
     // The few used most come first, the rest stay in order.
     for (0..5) |n| {
         var best: ?usize = null;
@@ -89,7 +128,7 @@ fn filter() void {
     }
 }
 fn rows(s: *const Surf) usize {
-    return @intCast(@max(1, @divTrunc(s.h - 78, RH())));
+    return @intCast(@max(1, @divTrunc(s.h - list_y - 12, RH())));
 }
 const Place = struct { label: []const u8, icon: ?gfx.Icon = null, sign: ?look.Sign = null };
 const places = [_]Place{
@@ -125,38 +164,63 @@ fn draw(s: *Surf, p: *Paint) void {
     p.round(f, 7, th.accent);
     p.round(f.inset(1), 6, gfx.mix(th.surface, 0, 60));
     p.icon(.search, f.x + 10, f.y + 9, 20, th.accent);
-    const tw = p.text(.{ .x = f.x + 40, .y = f.y, .w = f.w - 50, .h = f.h }, if (query.items.len > 0) query.items else "Type to search", f0() + 1, if (query.items.len > 0) th.text else th.dim, .{});
-    p.fill(.{ .x = f.x + 41 + (if (query.items.len > 0) tw else -3), .y = f.y + 9, .w = 2, .h = 20 }, th.accent);
+    query.draw(p, .{ .x = f.x + 30, .y = f.y, .w = f.w - 34, .h = f.h }, f0() + 1, "Type to search");
+    list_y = 66;
+    if (query.t.items.len == 0) kinds(s, p, f);
 
     const n = rows(s);
-    y = 66;
+    y = list_y;
     if (found.items.len == 0) {
         var b: [200]u8 = undefined;
         const r: gfx.Rect = .{ .x = LW() + 10, .y = y, .w = s.w - LW() - 22, .h = RH() };
         look.lit(p, r, true);
         look.sign(p, .terminal, r.x + 9, r.y + 9, 24, th.accent_text);
-        _ = p.text(.{ .x = r.x + 46, .y = r.y, .w = r.w - 50, .h = r.h }, std.fmt.bufPrint(&b, "Run \"{s}\"", .{query.items[0..@min(150, query.items.len)]}) catch "Run it", f0() + 1, th.accent_text, .{});
+        _ = p.text(.{ .x = r.x + 46, .y = r.y, .w = r.w - 50, .h = r.h }, std.fmt.bufPrint(&b, "Run \"{s}\"", .{query.t.items[0..@min(150, query.t.items.len)]}) catch "Run it", f0() + 1, th.accent_text, .{});
         _ = s.hit(r, 4, 0);
         return;
     }
     for (found.items[@min(scroll, found.items.len)..], scroll..) |ai, i| {
         if (i >= scroll + n) break;
-        const a = &apps.list.items[ai];
+        const page: ?*const more.Found = if (ai >= pages) &more.findable[ai - pages] else null;
+        const a: *const apps.App = if (page == null) &apps.list.items[ai] else &.{ .id = "", .name = page.?.name, .generic = "Settings", .words = "", .exec = "", .icon = "", .term = false, .cats = "", .wm = "" };
         const r: gfx.Rect = .{ .x = LW() + 10, .y = y, .w = s.w - LW() - 30, .h = RH() - 2 };
         const hot = s.hit(r, 3, i);
         if (i == at or hot) look.lit(p, r, i == at);
         const col = if (i == at) th.accent_text else th.text;
         const z = look.cfg.s.menu_icon_size;
-        apps.drawIcon(p, a.icon, a.name, r.x + 8, r.y + @divTrunc(r.h - z, 2), z);
+        if (page != null) look.sign(p, .gear, r.x + 8 + @divTrunc(z, 8), r.y + @divTrunc(r.h - z, 2) + @divTrunc(z, 8), @divTrunc(z * 3, 4), if (i == at) col else th.accent) else apps.drawIcon(p, a.icon, a.name, r.x + 8, r.y + @divTrunc(r.h - z, 2), z);
         const w = p.text(.{ .x = r.x + z + 18, .y = r.y, .w = r.w - z - 28, .h = r.h }, a.name, f0() + 1, col, .{});
         if (r.w - z - 48 - w > 60 and a.generic.len > 0 and !std.mem.eql(u8, a.generic, a.name)) _ = p.text(.{ .x = r.x + z + 34 + w, .y = r.y, .w = r.w - z - 44 - w, .h = r.h }, a.generic, f0() - 2, if (i == at) col else th.dim, .{});
         y += RH();
     }
     if (found.items.len > n) {
-        const full: f32 = @floatFromInt(s.h - 90);
+        const full: f32 = @floatFromInt(s.h - list_y - 24);
         const k = full / @as(f32, @floatFromInt(found.items.len));
-        p.fill(.{ .x = s.w - 14, .y = 66 + @as(i32, @intFromFloat(k * @as(f32, @floatFromInt(scroll)))), .w = 4, .h = @intFromFloat(k * @as(f32, @floatFromInt(n))) }, th.accent_deep);
+        p.fill(.{ .x = s.w - 14, .y = list_y + @as(i32, @intFromFloat(k * @as(f32, @floatFromInt(scroll)))), .w = 4, .h = @intFromFloat(k * @as(f32, @floatFromInt(n))) }, th.accent_deep);
     }
+}
+/// The kinds that have programs, in as many lines as they need.
+fn kinds(s: *Surf, p: *Paint, f: gfx.Rect) void {
+    const fs = f0() - 1;
+    var x = f.x;
+    var y = f.y + f.h + 8;
+    for (groups, 0..) |g, i| {
+        const any = for (apps.list.items) |*a| {
+            if (within(a, i)) break true;
+        } else false;
+        if (!any) continue;
+        const w = p.width(g.name, fs, false) + 16;
+        if (x + w > f.x + f.w and x > f.x) {
+            x = f.x;
+            y += fs + 14;
+        }
+        const r: gfx.Rect = .{ .x = x, .y = y, .w = w, .h = fs + 11 };
+        const hot = s.hit(r, 5, i);
+        if (i == group) p.round(r, 6, look.th.accent_deep) else if (hot) p.round(r, 6, look.th.raised);
+        _ = p.text(r, g.name, fs, if (i == group) look.th.accent_text else look.th.dim, .{ .center = true });
+        x += w + 4;
+    }
+    list_y = y + fs + 11 + 8;
 }
 fn place(s: *Surf, p: *Paint, y: i32, q: Place, id: u32, i: usize) void {
     const r: gfx.Rect = .{ .x = 10, .y = y, .w = LW() - 18, .h = PH() - 2 };
@@ -190,23 +254,33 @@ fn act(s: *Surf, id: u32, i: usize, b: u32) void {
         },
         3 => if (b == c.BTN_RIGHT) appMenu(s, i) else start(i),
         4 => runIt(),
+        5 => {
+            group = i;
+            filter();
+            s.redraw();
+        },
         else => {},
     }
 }
 fn start(i: usize) void {
     if (i >= found.items.len) return;
+    if (found.items[i] >= pages) {
+        const f = &more.findable[found.items[i] - pages];
+        pop.close();
+        return main.settings(f.page);
+    }
     const a = &apps.list.items[found.items[i]];
     pop.close();
     apps.open(a);
 }
 fn runIt() void {
-    if (query.items.len == 0) return;
+    if (query.t.items.len == 0) return;
     pop.close();
-    run.spawn(query.items);
+    run.start(query.t.items, "");
 }
 var menu_app: usize = 0;
 fn appMenu(s: *Surf, i: usize) void {
-    if (i >= found.items.len) return;
+    if (i >= found.items.len or found.items[i] >= pages) return;
     menu_app = found.items[i];
     const x = s.o.margin[3] + @as(i32, @intFromFloat(wl.mouse_x));
     const y = s.o.margin[0] + @as(i32, @intFromFloat(wl.mouse_y));
@@ -244,8 +318,8 @@ fn key(s: *Surf, k: wl.Key) void {
     const n = found.items.len;
     switch (k.sym) {
         c.XKB_KEY_Escape => {
-            if (query.items.len == 0) return pop.close();
-            query.clearRetainingCapacity();
+            if (query.t.items.len == 0) return pop.close();
+            query.set("");
             filter();
         },
         c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => return if (n > 0) start(at) else runIt(),
@@ -255,15 +329,16 @@ fn key(s: *Surf, k: wl.Key) void {
         c.XKB_KEY_Up => at -|= 1,
         c.XKB_KEY_Next => at = @min(at + rows(s), n -| 1),
         c.XKB_KEY_Prior => at -|= rows(s),
-        c.XKB_KEY_BackSpace => {
-            while (query.pop()) |ch| if (ch & 0xc0 != 0x80) break;
-            filter();
+        c.XKB_KEY_Tab, c.XKB_KEY_ISO_Left_Tab => {
+            if (query.t.items.len > 0) return;
+            // To the next kind that has something in it.
+            for (0..groups.len) |_| {
+                group = (group + if (k.mods.shift) groups.len - 1 else 1) % groups.len;
+                filter();
+                if (found.items.len > 0) break;
+            }
         },
-        else => {
-            if (k.mods.ctrl or k.mods.alt or k.text.len == 0) return;
-            query.appendSlice(gpa, k.text) catch {};
-            filter();
-        },
+        else => if (query.key(k)) filter(),
     }
     if (at < scroll) scroll = at;
     if (at >= scroll + rows(s)) scroll = at + 1 - rows(s);

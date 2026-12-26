@@ -75,7 +75,7 @@ pub fn own(s: *Surf, x: i32, name: []const u8, n: usize) void {
 }
 fn ownNow() void {
     const a = pop.fresh();
-    const list = .{ .menu = start, .desk = desktops, .network = network, .sound = sound, .battery = battery, .clipboard = clipboard, .bell = bell, .clock = clock, .cpu = processor, .memory = memory, .speed = speed, .showdesktop = showDesktop };
+    const list = .{ .menu = start, .desk = desktops, .network = network, .sound = sound, .battery = battery, .clipboard = clipboard, .bell = bell, .clock = clock, .cpu = processor, .memory = memory, .speed = speed, .showdesktop = showDesktop, .layout = layout };
     inline for (std.meta.fields(@TypeOf(list))) |f| if (std.mem.eql(u8, f.name, part)) {
         @field(list, f.name)(a);
         line();
@@ -295,6 +295,16 @@ fn speed(a: A) void {
     var b: [2][24]u8 = undefined;
     pop.add(.{ .label = std.fmt.allocPrint(a, "↓ {s}/s   ↑ {s}/s", .{ sys.size(&b[0], sys.down), sys.size(&b[1], sys.up) }) catch "" });
     onDesk("network");
+}
+fn layout(a: A) void {
+    pop.add(.{ .label = "Keyboard layout" });
+    var it = std.mem.splitScalar(u8, room.st.layouts, ',');
+    var i: usize = 1;
+    while (it.next()) |l| : (i += 1) pop.add(.{ .label = std.ascii.allocUpperString(a, l) catch "", .ticked = i == room.st.layout, .go = toLayout, .arg = i });
+    pop.add(.{ .label = "Layouts", .sign = .gear, .go = panel.openSettings, .arg = 9 });
+}
+fn toLayout(i: usize) void {
+    room.send("do layout {d}", .{i});
 }
 fn showDesktop(_: A) void {
     pop.add(.{ .label = "Show desktop", .go = doing("show-desktop") });

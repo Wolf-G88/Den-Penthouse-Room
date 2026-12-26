@@ -11,6 +11,7 @@ const dbus = common.dbus;
 const output = @import("output.zig");
 const lock = @import("lock.zig");
 const ipc = @import("ipc.zig");
+const leave = @import("leave.zig");
 
 var bus: ?dbus.Bus = null;
 var source: ?*c.wl_event_source = null;
@@ -76,8 +77,8 @@ fn do(p: Press) void {
         .lock => lock.ask(),
         .sleep => S.spawn("systemctl suspend"),
         .hibernate => S.spawn("systemctl hibernate || systemctl suspend"),
-        .restart => S.spawn("den-room-levels save; systemctl reboot"),
-        .@"shut-down" => S.spawn("den-room-levels save; systemctl poweroff"),
+        .restart => leave.ask(.restart),
+        .@"shut-down" => leave.ask(.@"shut-down"),
         // Behind the lock nobody would see the question.
         .ask => if (!S.locked) ipc.tell("do power"),
     }

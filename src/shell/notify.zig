@@ -176,7 +176,18 @@ pub fn say(icon: []const u8, head: []const u8, body: []const u8, cmd: []const u8
     n.run = a.dupe(u8, cmd) catch "";
     show(n);
 }
+/// One that stays until it is clicked, also while it is meant to be quiet.
+pub fn warn(icon: []const u8, head: []const u8, body: []const u8) void {
+    next_urgent = true;
+    say(icon, head, body, "");
+}
+var next_urgent = false;
 fn show(n: *Note) void {
+    if (next_urgent) {
+        next_urgent = false;
+        n.urgent = true;
+        n.ms = 0;
+    }
     list.append(gpa, n) catch return;
     if (list.items.len > 60) {
         const o = list.items[0];

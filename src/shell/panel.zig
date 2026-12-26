@@ -96,14 +96,14 @@ pub fn nextTo(s: *Surf, x: i32, w: i32) [2]i32 {
     return .{ x - @divTrunc(w, 2), if (top()) height() + 6 else z[1] };
 }
 
-const Id = enum(u32) { menu = 1, desk, task, tray, sound, network, battery, clipboard, bell, clock, cpu, memory, speed, showdesktop, arrow, _ };
+const Id = enum(u32) { menu = 1, desk, task, tray, sound, network, battery, clipboard, bell, clock, cpu, memory, speed, showdesktop, arrow, layout, _ };
 pub const task_id = @intFromEnum(Id.task);
 
 /// What can stand at the right end, in its usual order, and its name.
 pub const parts = [_][2][]const u8{
     .{ "tray", "Icons of programs" }, .{ "clipboard", "Clipboard" }, .{ "cpu", "Processor bars" }, .{ "memory", "Memory bar" },
     .{ "speed", "Network speed" },    .{ "network", "Network" },     .{ "sound", "Sound" },        .{ "battery", "Battery" },
-    .{ "clock", "Clock" },            .{ "bell", "Notifications" },  .{ "showdesktop", "Show desktop" },
+    .{ "layout", "Keyboard layout" }, .{ "clock", "Clock" },            .{ "bell", "Notifications" },  .{ "showdesktop", "Show desktop" },
 };
 pub const Where = enum { bar, hidden, off };
 pub const where_names = [_][]const u8{ "On the panel", "Behind the arrow", "Off" };
@@ -201,9 +201,19 @@ fn wide(name: []const u8, h: i32) i32 {
     if (eql(u8, name, "memory")) return 25;
     if (eql(u8, name, "speed")) return 92;
     if (eql(u8, name, "battery")) return if (sys.battery == null) 0 else slotOf(h) + if (look.cfg.s.battery_percent) tw("100%", fs - 2, false) + 2 else 0;
+    if (eql(u8, name, "layout")) return if (room.st.layout == 0) 0 else tw(layoutSign(), fs, true) + 16;
     if (eql(u8, name, "showdesktop")) return 12;
     for ([_][]const u8{ "arrow", "sound", "network", "clipboard", "bell" }) |x| if (eql(u8, x, name)) return slotOf(h);
     return 0;
+}
+
+/// The layout in use, such as US.
+var layout_sign: [8]u8 = undefined;
+fn layoutSign() []const u8 {
+    var it = std.mem.splitScalar(u8, room.st.layouts, ',');
+    var i: u32 = 1;
+    while (it.next()) |l| : (i += 1) if (i == room.st.layout) return std.ascii.upperString(&layout_sign, l[0..@min(l.len, layout_sign.len)]);
+    return "";
 }
 
 // Behind the arrow
@@ -504,6 +514,14 @@ fn piece(s: *Surf, p: *Paint, name: []const u8, x: i32, h: i32, right: bool, lim
         _ = p.text(.{ .x = r.x, .y = mid, .w = w - 6, .h = 17 }, std.fmt.bufPrint(&q, "↑ {s}/s", .{sys.size(&b, sys.up)}) catch "", look.font() - 3, th.alert_shine, .{ .right = true });
         return w;
     }
+    if (eql(u8, name, "layout")) {
+        const w = wide(name, h);
+        if (w == 0) return 0;
+        const r = place(x, w, h, right);
+        if (s.hit(r, @intFromEnum(Id.layout), 0)) lift(p, r.x, w, h);
+        _ = p.text(r, layoutSign(), fs, th.panel_text, .{ .center = true, .bold = true });
+        return w;
+    }
     if (eql(u8, name, "battery")) {
         const bt = sys.battery orelse return 0;
         const w = wide(name, h);
@@ -594,7 +612,7 @@ pub fn openPin(id: []const u8) void {
 }
 pub fn browser() void {
     const b = look.cfg.s.apps_browser;
-    run.spawn(if (b.len > 0) b else "d=$(xdg-settings get default-web-browser 2>/dev/null); [ -n \"$d\" ] && command -v gtk-launch >/dev/null && exec gtk-launch \"${d%.desktop}\"; for b in x-www-browser firefox firefox-esr google-chrome chromium brave-browser falkon; do command -v $b >/dev/null && exec $b; done");
+    run.start(if (b.len > 0) b else "d=$(xdg-mime query default x-scheme-handler/https 2>/dev/null); [ -n \"$d\" ] || d=$(xdg-settings get default-web-browser 2>/dev/null); [ -n \"$d\" ] && command -v gtk-launch >/dev/null && exec gtk-launch \"${d%.desktop}\"; for b in x-www-browser firefox firefox-esr google-chrome chromium brave-browser falkon; do command -v $b >/dev/null && exec $b; done; exit 127", "Web browser");
 }
 
 fn act(s: *Surf, id: u32, arg: usize, b: u32) void {
@@ -634,6 +652,7 @@ fn click(s: *Surf, id: u32, arg: usize, b: u32) void {
         .clipboard => clip.toggle(s, mx),
         .bell => if (b == c.BTN_MIDDLE) notify.setQuiet(!notify.quiet) else notify.toggle(s, mx),
         .clock => @import("calendar.zig").toggle(s, mx),
+        .layout => room.send("do layout next", .{}),
         .showdesktop => room.send("do show-desktop", .{}),
         .arrow => openStrip(s, mx),
         else => {},
@@ -832,6 +851,7 @@ fn showTip(_: usize) void {
         },
         .bell => if (notify.unseen > 0) std.fmt.bufPrint(&tb, "{d} new notifications", .{notify.unseen}) catch "" else "Notifications",
         .clock => main.longDate(tb[0..48]),
+        .layout => "Keyboard layout: click for the next one",
         else => if (partOf(h.id)) |i| parts[i][1] else "",
     };
     if (t.len == 0) return;
@@ -876,6 +896,7 @@ pub fn openSettings(page: usize) void {
         6 => "power",
         7 => "programs",
         8 => "about",
+        9 => "input",
         else => "",
     });
 }

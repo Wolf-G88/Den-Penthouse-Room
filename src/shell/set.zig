@@ -10,6 +10,9 @@ const pop = @import("pop.zig");
 const desk = @import("desk.zig");
 const pict = @import("pict.zig");
 const pick = @import("pick.zig");
+const more = @import("setpages.zig");
+const clip = @import("clip.zig");
+const Line = @import("save.zig").Line;
 const main = @import("main.zig");
 const common = @import("common");
 const conf = common.conf;
@@ -21,12 +24,13 @@ const gpa = std.heap.c_allocator;
 
 pub var gone = false;
 var win: *Surf = undefined;
-const Page = enum { look, sizes, desktop, panel, fonts, colours, screens, input, shortcuts, programs, ai, power, login, about };
+const Page = enum { look, sizes, desktop, panel, fonts, colours, screens, input, shortcuts, defaults, startup, programs, access, ai, power, login, about };
 const names = [_]struct { Page, []const u8, look.Sign }{
     .{ .look, "Look", .paw },            .{ .sizes, "Sizes", .screen },
-    .{ .colours, "Colours", .moon },   .{ .fonts, "Fonts and icons", .clipboard },
+    .{ .colours, "Colors", .moon },   .{ .fonts, "Fonts and icons", .clipboard },
     .{ .desktop, "Desktop", .screen },   .{ .panel, "Panel", .terminal },   .{ .screens, "Screens", .screen },
-    .{ .input, "Keyboard, mouse", .mic }, .{ .shortcuts, "Shortcuts", .gear }, .{ .programs, "Programs", .globe },
+    .{ .input, "Keyboard, mouse", .mic }, .{ .shortcuts, "Shortcuts", .gear }, .{ .defaults, "Default programs", .globe },
+    .{ .startup, "Startup", .restart },   .{ .programs, "Other programs", .terminal }, .{ .access, "Accessibility", .speaker },
     .{ .ai, "AI usage", .pulse },
     .{ .power, "Power", .power },         .{ .login, "Login", .lock },         .{ .about, "About", .bell },
 };
@@ -43,6 +47,8 @@ fn closed(_: *Surf) void {
 }
 pub fn open(p: []const u8) !void {
     page = std.meta.stringToEnum(Page, p) orelse .look;
+    clip.only_read = true;
+    clip.init();
     run.ask("fc-list : family 2>/dev/null | cut -d, -f1 | sort -u", "", 0, onFonts);
     login = loginState();
     run.ask("busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate", "", 0, onHibernate);
@@ -57,7 +63,7 @@ fn onHibernate(t: []const u8, _: usize) void {
 pub fn redraw() void {
     win.redraw();
 }
-fn say(comptime f: []const u8, a: anytype) void {
+pub fn say(comptime f: []const u8, a: anytype) void {
     said = std.fmt.bufPrint(&said_buf, f, a) catch "";
 }
 
@@ -66,6 +72,8 @@ fn say(comptime f: []const u8, a: anytype) void {
 
 const Act = union(enum) {
     set: [2][]const u8,
+    /// A screen and its new line, which has to be confirmed.
+    screen: [2][]const u8,
     call: struct { f: *const fn (usize) void, arg: usize },
     edit: Field,
 };
@@ -73,33 +81,33 @@ const Field = struct { key: []const u8, value: []const u8, to: *const fn ([]cons
 var frame: std.heap.ArenaAllocator = .init(gpa);
 var acts: std.ArrayList(Act) = .empty;
 var S: *Surf = undefined;
-var P: *Paint = undefined;
-var Y: i32 = 0;
-const X = SW + 28;
-fn R() i32 {
+pub var P: *Paint = undefined;
+pub var Y: i32 = 0;
+pub const X = SW + 28;
+pub fn R() i32 {
     return P.w - 28;
 }
-fn A() std.mem.Allocator {
+pub fn A() std.mem.Allocator {
     return frame.allocator();
 }
-fn print(comptime f: []const u8, a: anytype) []const u8 {
+pub fn print(comptime f: []const u8, a: anytype) []const u8 {
     return std.fmt.allocPrint(A(), f, a) catch "";
 }
-fn seen(h: i32) bool {
+pub fn seen(h: i32) bool {
     return Y + h > 0 and Y < P.h;
 }
-fn button(r: gfx.Rect, what: []const u8, on: bool, a: Act) void {
+pub fn button(r: gfx.Rect, what: []const u8, on: bool, a: Act) void {
     acts.append(A(), a) catch return;
     if (r.y + r.h < 0 or r.y > P.h) return;
     const hot = S.hit(r, 2, acts.items.len - 1);
     look.button(P, r, what, if (on) .main else .plain, hot);
 }
-fn heading(s: []const u8) void {
+pub fn heading(s: []const u8) void {
     Y += 10;
     if (seen(30)) _ = P.text(.{ .x = X, .y = Y, .w = R() - X, .h = 30 }, s, look.font() + 3, look.th.accent, .{ .bold = true });
     Y += 36;
 }
-fn note(s: []const u8) void {
+pub fn note(s: []const u8) void {
     var lines: [8][]const u8 = undefined;
     const n = pop.wrap(P, s, look.font() - 1, R() - X, &lines);
     for (lines[0..n]) |l| {
@@ -108,11 +116,11 @@ fn note(s: []const u8) void {
     }
     Y += 8;
 }
-fn label(s: []const u8) void {
+pub fn label(s: []const u8) void {
     if (seen(34)) _ = P.text(.{ .x = X, .y = Y, .w = 200, .h = 34 }, s, look.font(), look.th.text, .{});
 }
-const CX = X + 210;
-fn toggle(s: []const u8, k: []const u8, on: bool) void {
+pub const CX = X + 210;
+pub fn toggle(s: []const u8, k: []const u8, on: bool) void {
     label(s);
     const r: gfx.Rect = .{ .x = CX, .y = Y + 4, .w = 52, .h = 26 };
     acts.append(A(), .{ .set = .{ k, if (on) "no" else "yes" } }) catch return;
@@ -123,7 +131,10 @@ fn toggle(s: []const u8, k: []const u8, on: bool) void {
 }
 const scales = [_]f32{ 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3 };
 fn scaleChips(x: *i32, o: room.Screen, want: []const u8) void {
-    for (scales) |k| chip(x, CX, print("{d:.0}%", .{k * 100}), @abs(o.scale - k) < 0.01, .{ .set = .{ print("screen.{s}", .{o.name}), screenWith(want, "scale", print("{d}", .{k})) } });
+    const w = @as(f32, @floatFromInt(o.w)) * o.scale;
+    const h = @as(f32, @floatFromInt(o.h)) * o.scale;
+    // A step that leaves too little room to use the desktop is not offered.
+    for (scales) |k| if (k <= 1 or @abs(o.scale - k) < 0.01 or (@max(w, h) / k >= 958 and @min(w, h) / k >= 538)) chip(x, CX, print("{d:.0}%", .{k * 100}), @abs(o.scale - k) < 0.01, .{ .screen = .{ o.name, screenWith(want, "scale", print("{d}", .{k})) } });
 }
 /// Like `step`, for a size that is 0 while it follows something else.
 fn stepAuto(s: []const u8, comptime f: []const u8, by: i32, now: i32) void {
@@ -145,15 +156,15 @@ fn stepCall(s: []const u8, shown: []const u8, f: *const fn (usize) void, arg: us
     button(.{ .x = CX + 126, .y = Y + 2, .w = 34, .h = 30 }, "+", false, .{ .call = .{ .f = f, .arg = arg * 2 + 1 } });
     Y += 40;
 }
-const Choice = struct { []const u8, []const u8 };
+pub const Choice = struct { []const u8, []const u8 };
 /// Buttons in a row, wrapping; the chosen one is lit.
-fn choice(s: []const u8, k: []const u8, cur: []const u8, list: []const Choice) void {
+pub fn choice(s: []const u8, k: []const u8, cur: []const u8, list: []const Choice) void {
     label(s);
     var x: i32 = CX;
     for (list) |o| chip(&x, CX, o[0], std.mem.eql(u8, o[1], cur), .{ .set = .{ k, o[1] } });
     Y += 40;
 }
-fn chip(x: *i32, left: i32, s: []const u8, on: bool, a: Act) void {
+pub fn chip(x: *i32, left: i32, s: []const u8, on: bool, a: Act) void {
     const w = P.width(s, look.font(), on) + 24;
     if (x.* + w > R() and x.* > left) {
         x.* = left;
@@ -162,7 +173,7 @@ fn chip(x: *i32, left: i32, s: []const u8, on: bool, a: Act) void {
     button(.{ .x = x.*, .y = Y + 2, .w = w, .h = 30 }, s, on, a);
     x.* += w + 6;
 }
-fn step(s: []const u8, comptime f: []const u8, by: i32, unit: []const u8) void {
+pub fn step(s: []const u8, comptime f: []const u8, by: i32, unit: []const u8) void {
     const cur = @field(look.cfg.s, f);
     const k = comptime conf.keyName(f);
     label(s);
@@ -171,15 +182,26 @@ fn step(s: []const u8, comptime f: []const u8, by: i32, unit: []const u8) void {
     button(.{ .x = CX + 126, .y = Y + 2, .w = 34, .h = 30 }, "+", false, .{ .set = .{ k, print("{d}", .{cur + by}) } });
     Y += 40;
 }
-var editing: std.ArrayList(u8) = .empty;
+var editing: Line = .{};
 var editing_key: std.ArrayList(u8) = .empty;
 var editing_to: ?*const fn ([]const u8, []const u8) void = null;
-fn field(s: []const u8, k: []const u8, cur: []const u8, hint: []const u8, to: *const fn ([]const u8, []const u8) void) void {
+/// What is typed in the box of this key at the moment.
+pub fn typing(k: []const u8) ?[]const u8 {
+    return if (editing_to != null and std.mem.eql(u8, editing_key.items, k)) editing.t.items else null;
+}
+pub fn caught(t: []const u8) void {
+    more.caught(t);
+}
+pub fn field(s: []const u8, k: []const u8, cur: []const u8, hint: []const u8, to: *const fn ([]const u8, []const u8) void) void {
     label(s);
     box(.{ .x = CX, .y = Y + 1, .w = R() - CX, .h = 32 }, k, cur, hint, to);
     Y += 40;
 }
-fn box(r: gfx.Rect, k0: []const u8, cur: []const u8, hint: []const u8, to: *const fn ([]const u8, []const u8) void) void {
+fn box(r: gfx.Rect, k: []const u8, cur: []const u8, hint: []const u8, to: *const fn ([]const u8, []const u8) void) void {
+    boxAs(r, k, cur, cur, hint, to);
+}
+/// Shows something easier to read until it is clicked.
+fn boxAs(r: gfx.Rect, k0: []const u8, cur: []const u8, shown: []const u8, hint: []const u8, to: *const fn ([]const u8, []const u8) void) void {
     const k = A().dupe(u8, k0) catch return;
     const v = A().dupe(u8, cur) catch return;
     acts.append(A(), .{ .edit = .{ .key = k, .value = v, .to = to } }) catch return;
@@ -188,17 +210,17 @@ fn box(r: gfx.Rect, k0: []const u8, cur: []const u8, hint: []const u8, to: *cons
     const hot = S.hit(r, 2, acts.items.len - 1);
     P.round(r, 6, if (on or hot) look.th.accent else look.th.line);
     P.round(r.inset(1), 5, gfx.mix(look.th.surface, look.th.raised, 60));
-    const t = if (on) editing.items else v;
-    const w = P.text(.{ .x = r.x + 10, .y = r.y, .w = r.w - 18, .h = r.h }, if (t.len > 0) t else hint, look.font(), if (t.len > 0) look.th.text else look.th.dim, .{});
-    if (on) P.fill(.{ .x = r.x + 11 + (if (t.len > 0) w else 0), .y = r.y + 7, .w = 2, .h = r.h - 14 }, look.th.accent);
+    if (on) return editing.draw(P, r, look.font(), hint);
+    const t = shown;
+    _ = P.text(.{ .x = r.x + 10, .y = r.y, .w = r.w - 18, .h = r.h }, if (t.len > 0) t else hint, look.font(), if (t.len > 0) look.th.text else look.th.dim, .{});
 }
-fn setField(k: []const u8, v: []const u8) void {
+pub fn setField(k: []const u8, v: []const u8) void {
     main.save(k, v);
 }
 fn finish() void {
     const f = editing_to orelse return;
     editing_to = null;
-    f(editing_key.items, std.mem.trim(u8, editing.items, " "));
+    f(editing_key.items, std.mem.trim(u8, editing.t.items, " "));
 }
 
 fn draw(s: *Surf, p: *Paint) void {
@@ -227,15 +249,23 @@ fn draw(s: *Surf, p: *Paint) void {
     // The side last, over anything that was cut off.
     p.fill(.{ .w = SW, .h = s.h }, th.panel);
     p.fill(.{ .x = SW, .w = 1, .h = s.h }, th.line);
+    const rh = sideRow(s.h);
+    side = std.math.clamp(side, 0, @max(0, 28 + rh * @as(i32, names.len) - s.h));
     for (names, 0..) |n, i| {
-        const r: gfx.Rect = .{ .x = 8, .y = 14 + @as(i32, @intCast(i)) * 42, .w = SW - 16, .h = 38 };
+        const r: gfx.Rect = .{ .x = 8, .y = 14 - side + @as(i32, @intCast(i)) * rh, .w = SW - 16, .h = rh - 4 };
+        if (r.y + r.h < 0 or r.y > s.h) continue;
         const on = n[0] == page;
         const hot = s.hit(r, 1, i);
         if (on or hot) look.lit(p, r, on);
         const col = if (on) th.accent_text else th.panel_text;
-        look.sign(p, n[2], r.x + 10, r.y + 9, 20, if (on) col else th.accent);
+        look.sign(p, n[2], r.x + 10, r.y + @divTrunc(r.h - 20, 2), 20, if (on) col else th.accent);
         _ = p.text(.{ .x = r.x + 40, .y = r.y, .w = r.w - 44, .h = r.h }, n[1], look.font(), col, .{ .bold = on });
     }
+}
+/// The list of pages gets tighter in a lower window, and then scrolls.
+var side: i32 = 0;
+fn sideRow(h: i32) i32 {
+    return std.math.clamp(@divTrunc(h - 24, @as(i32, names.len)), 32, 42);
 }
 fn go(p: Page) void {
     page = p;
@@ -264,6 +294,10 @@ fn act(s: *Surf, id: u32, arg: usize, _: u32) void {
             if (!std.mem.eql(u8, most, v[1])) say("{s} is as far as this goes.", .{most});
             main.save(v[0], v[1]);
         },
+        .screen => |v| {
+            finish();
+            tryScreen(v[0], v[1]);
+        },
         .call => |v| {
             finish();
             v.f(v.arg);
@@ -275,8 +309,9 @@ fn act(s: *Surf, id: u32, arg: usize, _: u32) void {
             const t = gpa.dupe(u8, v.value) catch return;
             defer gpa.free(t);
             finish();
-            editing.clearRetainingCapacity();
-            editing.appendSlice(gpa, t) catch {};
+            editing.set(t);
+            // Typing takes the place of what is there; an arrow key keeps it.
+            editing.all = t.len > 0;
             editing_key.clearRetainingCapacity();
             editing_key.appendSlice(gpa, k) catch {};
             editing_to = v.to;
@@ -284,8 +319,15 @@ fn act(s: *Surf, id: u32, arg: usize, _: u32) void {
     }
 }
 fn wheel(s: *Surf, d: f32) void {
+    if (wl.mouse_x < SW and tall_side(s)) {
+        side += @intFromFloat(d * 3);
+        return s.redraw();
+    }
     scroll = std.math.clamp(scroll + @as(i32, @intFromFloat(d * 4)), 0, @max(0, tall - s.h));
     s.redraw();
+}
+fn tall_side(s: *Surf) bool {
+    return 28 + sideRow(s.h) * @as(i32, names.len) > s.h;
 }
 fn key(s: *Surf, k: wl.Key) void {
     defer s.redraw();
@@ -305,10 +347,7 @@ fn key(s: *Surf, k: wl.Key) void {
     switch (k.sym) {
         c.XKB_KEY_Escape => editing_to = null,
         c.XKB_KEY_Return, c.XKB_KEY_KP_Enter, c.XKB_KEY_Tab => finish(),
-        c.XKB_KEY_BackSpace => while (editing.pop()) |ch| {
-            if (ch & 0xc0 != 0x80) break;
-        },
-        else => if (!k.mods.ctrl and !k.mods.alt) editing.appendSlice(gpa, k.text) catch {} else if (k.sym == c.XKB_KEY_u) editing.clearRetainingCapacity(),
+        else => _ = editing.key(k),
     }
 }
 
@@ -324,7 +363,7 @@ const pages = struct {
         Y += 42;
         for (theme.built_in) |t| if (std.mem.eql(u8, t.name, s.theme)) note(t.about);
         if (lk.why.items.len > 0) note(lk.why.items);
-        note("Make your own under Colours, or drop a .theme file into ~/.config/den-room/themes. Every theme is checked first: it can only hold colours, and text has to stay readable.");
+        note("Make your own under Colors, or drop a .theme file into ~/.config/den-room/themes. Every theme is checked first: it can only hold colors, and text has to stay readable.");
         heading("Wallpaper");
         label("Your own picture");
         x = CX;
@@ -368,8 +407,8 @@ const pages = struct {
         note("Pictures from your Pictures folder show up here by themselves. Browse finds them anywhere else.");
     }
     pub fn colours() void {
-        heading("Your own colours");
-        note("Click a colour code to change it, like #5bb8f0. The first change makes a theme called \"mine\" from the one in use; the built-in ones stay as they are.");
+        heading("Your own colors");
+        note("Click a color code to change it, like #5bb8f0. The first change makes a theme called \"mine\" from the one in use; the built-in ones stay as they are.");
         inline for (std.meta.fields(theme.Theme)) |f| {
             const v = @field(lk.th, f.name);
             label(comptime nice(f.name));
@@ -385,7 +424,7 @@ const pages = struct {
         const s = &lk.cfg.s;
         heading("Font");
         step("Size", "font_size", 1, "");
-        note("Font, colours and icons are separate choices. Click one to use it everywhere on the desktop.");
+        note("Font, colors and icons are separate choices. Click one to use it everywhere on the desktop.");
         var x: i32 = X;
         chip(&x, X, "Automatic", s.font.len == 0, .{ .set = .{ "font", "" } });
         for (font_list) |f| chip(&x, X, f, std.mem.eql(u8, f, s.font), .{ .set = .{ "font", f } });
@@ -489,7 +528,7 @@ const pages = struct {
         Y += 44;
         heading("Programs and windows");
         choice("Buttons", "panel.buttons", @tagName(s.panel_buttons), &.{ .{ "One per program", "icons" }, .{ "One per program, with names", "names" }, .{ "One per window", "separate" } });
-        choice("Line them up", "panel.align", @tagName(s.panel_align), &.{ .{ "Left", "left" }, .{ "Centre", "center" } });
+        choice("Line them up", "panel.align", @tagName(s.panel_align), &.{ .{ "Left", "left" }, .{ "Center", "center" } });
         note("Drag the buttons on the panel into any order. To pin a program, right-click its button or its name in the start menu.");
         heading("Icons by the clock");
         note("Drag an icon onto the small arrow to put it away, and out of the arrow's window to have it on the panel.");
@@ -559,24 +598,49 @@ const pages = struct {
             const want = screenLine(o.name);
             heading(o.name);
             if (screenLine(o.name).len > 0) note(print("In use: {s}", .{want}));
-            label("Scaling");
             var x: i32 = CX;
-            scaleChips(&x, o, want);
-            Y += 40;
+            const others = room.st.screens.items.len > 1;
+            if (others) {
+                label("Use it as");
+                var lit: usize = 0;
+                for (room.st.screens.items) |q| lit += @intFromBool(!q.off and !q.twin);
+                chip(&x, CX, "Its own screen", !o.off and !o.twin, .{ .screen = .{ o.name, without(without(want, "off"), "mirror") } });
+                // The last one that shows something of its own has to stay.
+                if (lit > 1 or o.off or o.twin) {
+                    for (room.st.screens.items) |q| if (!std.mem.eql(u8, q.name, o.name) and !q.off and !q.twin) chip(&x, CX, print("The same as {s}", .{q.name}), o.twin and std.mem.indexOf(u8, want, print("mirror {s}", .{q.name})) != null, .{ .screen = .{ o.name, screenWith(without(want, "off"), "mirror", q.name) } });
+                    chip(&x, CX, "Off", o.off, .{ .screen = .{ o.name, print("{s} off", .{without(without(want, "off"), "mirror")}) } });
+                }
+                Y += 40;
+            }
+            if (!o.off and !o.twin) {
+                label("Scaling");
+                x = CX;
+                scaleChips(&x, o, want);
+                Y += 40;
+            }
+            if (o.off) continue;
             if (o.modes.len > 0) {
                 label("Resolution");
                 x = CX;
-                for (o.modes) |m| chip(&x, CX, m, std.mem.indexOf(u8, want, m) != null, .{ .set = .{ print("screen.{s}", .{o.name}), screenWith(want, "mode", m) } });
+                for (o.modes) |m| chip(&x, CX, m, std.mem.indexOf(u8, want, m) != null, .{ .screen = .{ o.name, screenWith(want, "mode", m) } });
                 Y += 40;
             }
             label("Turned");
             x = CX;
-            for ([_][]const u8{ "0", "90", "180", "270" }, 0..) |t, n| chip(&x, CX, t, o.turn == n, .{ .set = .{ print("screen.{s}", .{o.name}), screenWith(want, "turn", t) } });
+            for ([_][]const u8{ "0", "90", "180", "270" }, 0..) |t, n| chip(&x, CX, t, o.turn == n, .{ .screen = .{ o.name, screenWith(want, "turn", t) } });
             Y += 40;
-            if (room.st.screens.items.len > 1) {
+            if (o.vrr) {
+                const on = std.mem.indexOf(u8, want, "vrr") != null;
+                label("Variable refresh rate");
+                x = CX;
+                chip(&x, CX, "Off", !on, .{ .screen = .{ o.name, without(want, "vrr") } });
+                chip(&x, CX, "On", on, .{ .screen = .{ o.name, print("{s} vrr", .{without(want, "vrr")}) } });
+                Y += 40;
+            }
+            if (others and !o.twin) {
                 label("Place");
                 x = CX;
-                for (room.st.screens.items, 0..) |q, j| if (j != i) {
+                for (room.st.screens.items, 0..) |q, j| if (j != i and !q.off and !q.twin) {
                     chip(&x, CX, print("Right of {s}", .{q.name}), false, .{ .set = .{ print("screen.{s}", .{o.name}), screenWith(want, "at", print("{d},{d}", .{ q.x + q.w, q.y })) } });
                     chip(&x, CX, print("Left of {s}", .{q.name}), false, .{ .set = .{ print("screen.{s}", .{o.name}), screenWith(want, "at", print("{d},{d}", .{ q.x - o.w, q.y })) } });
                     chip(&x, CX, print("Above {s}", .{q.name}), false, .{ .set = .{ print("screen.{s}", .{o.name}), screenWith(want, "at", print("{d},{d}", .{ q.x, q.y - o.h })) } });
@@ -592,17 +656,13 @@ const pages = struct {
         step("Warmth", "night_warmth", 200, " K");
         field("From", "night.from", s.night_from, "20:00", setTime);
         field("Until", "night.to", s.night_to, "07:00", setTime);
-        for (room.st.screens.items) |o| if (!o.night) note(print("{s} did not accept colour changes, so night light can't work on it.", .{o.name}));
-        heading("Saving power");
-        step("Screen off after", "screen_off", 5, " min");
-        note("0 means never.");
+        for (room.st.screens.items) |o| if (!o.night) note(print("{s} did not accept color changes, so night light can't work on it.", .{o.name}));
+        note("The screensaver, the lock and switching the screen off are under Power.");
     }
     pub fn input() void {
         const s = &lk.cfg.s;
-        heading("Keyboard");
-        field("Layout", "keyboard.layout", s.keyboard_layout, "us, de, fr, or two: us,ru", setField);
-        field("Variant", "keyboard.variant", s.keyboard_variant, "", setField);
-        field("Options", "keyboard.options", s.keyboard_options, "grp:alt_shift_toggle", setField);
+        more.keyboard();
+        heading("Keys that are held down");
         step("Repeats a second", "keyboard_rate", 5, "");
         step("Delay before that", "keyboard_delay", 50, " ms");
         heading("Mouse");
@@ -616,20 +676,25 @@ const pages = struct {
         toggle("Reverse scrolling", "touchpad.natural", s.touchpad_natural);
     }
     pub fn shortcuts() void {
-        heading("Shortcuts");
-        note("Click what a shortcut does to change it. Leave it empty to switch it off. To run any program, write: run program-name");
-        field("Add one", "+", "", "Meta+G = run gimp", addShortcut);
+        more.shortcuts();
         const list = allShortcuts();
-        for (list) |b| {
-            if (seen(34)) _ = P.text(.{ .x = X, .y = Y, .w = 200, .h = 32 }, b[0], lk.font(), if (b[1].len == 0) lk.th.dim else lk.th.text, .{ .bold = true });
-            box(.{ .x = CX, .y = Y + 1, .w = R() - CX, .h = 30 }, b[0], b[1], "off", setShortcut);
+        for (list, 0..) |b, i| {
+            if (seen(34)) _ = P.text(.{ .x = X, .y = Y, .w = 200, .h = 32 }, more.keysInWords(b[0]), lk.font(), if (b[1].len == 0) lk.th.dim else lk.th.text, .{ .bold = true });
+            boxAs(.{ .x = CX, .y = Y + 1, .w = R() - CX - 170, .h = 30 }, b[0], b[1], more.inWords(b[1]), "off", setShortcut);
+            if (b[1].len > 0) {
+                button(.{ .x = R() - 162, .y = Y + 1, .w = 108, .h = 30 }, "Other keys", false, .{ .call = .{ .f = more.changeKeys, .arg = i } });
+                button(.{ .x = R() - 48, .y = Y + 1, .w = 48, .h = 30 }, "Off", false, .{ .call = .{ .f = more.turnOff, .arg = i } });
+            }
             Y += 36;
         }
-        note("Everything a shortcut can do: den-room shortcuts, in a terminal.");
+        heading("By hand");
+        field("Add one", "+", "", "Meta+G = run gimp", addShortcut);
+        note("Click what a shortcut does to write it by hand. Meta is the Windows key. Everything a shortcut can do: den-room shortcuts, in a terminal.");
     }
     pub fn programs() void {
         const s = &lk.cfg.s;
         heading("Programs the desktop opens");
+        note("Commands, for what the pages before this one don't offer.");
         field("File manager", "apps.files", s.apps_files, "penthouse", setField);
         field("Terminal", "apps.terminal", s.apps_terminal, "The first one installed", setField);
         field("Browser", "apps.browser", s.apps_browser, "The system's own choice", setField);
@@ -639,14 +704,15 @@ const pages = struct {
         choice("Where it stands", "apps.lock_place", @tagName(s.apps_lock_place), &.{ .{ "Center", "center" }, .{ "Right", "right" } });
         toggle("Programs made for X11", "apps.xwayland", s.apps_xwayland);
         note("Den Penthouse needs that switched on. It takes effect at the next login, and costs nothing until such a program is opened.");
-        heading("Started at login");
-        note("Nothing starts on its own. Only what you add here does.");
-        field("Add a program", "start", "", "Type a command and press Enter", addStart);
-        for (lk.cfg.start.items, 0..) |v, i| {
-            if (seen(34)) _ = P.text(.{ .x = X, .y = Y, .w = R() - X - 110, .h = 34 }, v, lk.font(), lk.th.text, .{});
-            button(.{ .x = R() - 100, .y = Y + 2, .w = 100, .h = 30 }, "Remove", false, .{ .call = .{ .f = dropStart, .arg = i } });
-            Y += 38;
-        }
+    }
+    pub fn defaults() void {
+        more.defaults();
+    }
+    pub fn startup() void {
+        more.startup();
+    }
+    pub fn access() void {
+        more.access();
     }
     /// What a button or the lid may do. The lid can't ask, and restarting by it helps nobody.
     fn press(name: []const u8, k: []const u8, cur: conf.Press, is_lid: bool) void {
@@ -675,9 +741,8 @@ const pages = struct {
             note("With another screen connected, closing the lid only switches the laptop's own screen off.");
         }
         note(if (hibernates) "Ask opens the window with Lock, Sleep, Log out, Restart and Shut down." else "Ask opens the window with Lock, Sleep, Log out, Restart and Shut down. Hibernate is missing here because this computer is not set up for it.");
-        heading("When nobody is there");
-        step("Screen off after", "screen_off", 5, " min");
-        note("0 means never.");
+        if (laptop) more.battery();
+        more.away();
     }
     pub fn login() void {
         const L = @This().state;
@@ -699,7 +764,7 @@ const pages = struct {
     }
     pub fn about() void {
         heading("Den Penthouse Room " ++ @import("options").version);
-        note("A lean desktop by Wolf Tech. Open source, MIT licence. No telemetry, no indexer, nothing started behind your back.");
+        note("A lean desktop by Wolf Tech. Open source, MIT license. No telemetry, no indexer, nothing started behind your back.");
         for ([_][2][]const u8{ .{ "System", main.osName() }, .{ "Kernel", main.kernel() }, .{ "Shell restarts", print("{d}", .{room.st.restarts}) }, .{ "Settings folder", conf.path(A(), "") } }) |r| {
             label(r[0]);
             if (seen(34)) _ = P.text(.{ .x = CX, .y = Y, .w = R() - CX, .h = 34 }, r[1], lk.font(), lk.th.dim, .{});
@@ -858,7 +923,7 @@ fn setColour(k: []const u8, v: []const u8) void {
         defer gpa.free(t);
         cur.appendSlice(gpa, t) catch {};
     } else inline for (std.meta.fields(theme.Theme)) |f| cur.print(gpa, "{s} = #{x:0>6}\n", .{ comptime conf.keyName(f.name), @field(look.th, f.name) }) catch {};
-    if (theme.color(v) == null) return say("\"{s}\" is not a colour like #5bb8f0", .{v});
+    if (theme.color(v) == null) return say("\"{s}\" is not a color like #5bb8f0", .{v});
     const new = conf.edited(gpa, cur.items, k, v) catch return;
     defer gpa.free(new);
     var why: std.ArrayList(u8) = .empty;
@@ -1035,23 +1100,35 @@ fn screenLine(name: []const u8) []const u8 {
 }
 /// The line with one part changed.
 fn screenWith(old: []const u8, k: []const u8, v: []const u8) []const u8 {
+    const rest = without(old, k);
+    return print("{s}{s}{s} {s}", .{ rest, if (rest.len > 0) " " else "", k, v });
+}
+/// The line without one of its parts.
+fn without(old: []const u8, k: []const u8) []const u8 {
     var o: std.ArrayList(u8) = .empty;
     var it = std.mem.tokenizeAny(u8, old, " \t");
     while (it.next()) |t| {
-        const pair = for ([_][]const u8{ "scale", "mode", "at", "turn" }) |w| {
-            if (std.mem.eql(u8, t, w)) break true;
-        } else false;
-        const val = if (pair) it.next() orelse "" else "";
+        const val = if (paired(t)) it.next() orelse "" else "";
         if (std.mem.eql(u8, t, k)) continue;
-        o.print(A(), "{s}{s}{s} ", .{ t, if (pair) " " else "", val }) catch {};
+        o.print(A(), "{s}{s}{s}{s}", .{ if (o.items.len > 0) " " else "", t, if (val.len > 0) " " else "", val }) catch {};
     }
-    o.print(A(), "{s} {s}", .{ k, v }) catch {};
     return o.items;
 }
+fn paired(t: []const u8) bool {
+    for ([_][]const u8{ "scale", "mode", "at", "turn", "mirror" }) |w| if (std.mem.eql(u8, t, w)) return true;
+    return false;
+}
+/// Uses the new line for a while; unless the user says that it is good, the
+/// window manager puts the old one back.
+fn tryScreen(name: []const u8, new: []const u8) void {
+    const old = screenLine(name);
+    const t = std.mem.trim(u8, new, " ");
+    if (std.mem.eql(u8, old, t)) return;
+    room.send("do try-screen {s} = {s}", .{ name, old });
+    conf.set("room.conf", print("screen.{s}", .{name}), if (t.len > 0) t else null) catch return say("Not saved", .{});
+}
 fn resetScreen(i: usize) void {
-    if (i >= room.st.screens.items.len) return;
-    var b: [100]u8 = undefined;
-    conf.set("room.conf", std.fmt.bufPrint(&b, "screen.{s}", .{room.st.screens.items[i].name}) catch return, null) catch {};
+    if (i < room.st.screens.items.len) tryScreen(room.st.screens.items[i].name, "");
 }
 
 // Shortcuts
@@ -1060,7 +1137,7 @@ const defaults = @embedFile("shortcuts");
 fn same(a: []const u8, b: []const u8) bool {
     return std.ascii.eqlIgnoreCase(a, b);
 }
-fn allShortcuts() []const [2][]const u8 {
+pub fn allShortcuts() []const [2][]const u8 {
     var o: std.ArrayList([2][]const u8) = .empty;
     for ([_][]const u8{ conf.read(A(), "shortcuts.conf") orelse "", defaults }, 0..) |t, n| {
         var it = std.mem.splitScalar(u8, t, '\n');
@@ -1072,7 +1149,7 @@ fn allShortcuts() []const [2][]const u8 {
     }
     return o.items;
 }
-fn setShortcut(k: []const u8, v: []const u8) void {
+pub fn setShortcut(k: []const u8, v: []const u8) void {
     var it = std.mem.splitScalar(u8, defaults, '\n');
     const plain = while (it.next()) |raw| {
         const l = conf.split(raw) orelse continue;
@@ -1092,7 +1169,7 @@ fn addShortcut(_: []const u8, v: []const u8) void {
 
 // Programs started at login
 
-fn addStart(_: []const u8, v: []const u8) void {
+pub fn addStart(_: []const u8, v: []const u8) void {
     if (v.len == 0) return;
     const old = conf.read(gpa, "room.conf") orelse gpa.dupe(u8, "") catch return;
     defer gpa.free(old);
@@ -1100,7 +1177,7 @@ fn addStart(_: []const u8, v: []const u8) void {
     defer gpa.free(new);
     conf.write("room.conf", new) catch {};
 }
-fn dropStart(i: usize) void {
+pub fn dropStart(i: usize) void {
     const old = conf.read(gpa, "room.conf") orelse return;
     defer gpa.free(old);
     var o: std.ArrayList(u8) = .empty;
@@ -1135,5 +1212,6 @@ fn flipLogin(on: usize) void {
     say("Answer in the terminal that opened, then come back to this page.", .{});
 }
 test "one part of a screen line changes, the rest stays" {
+    try std.testing.expectEqualStrings("scale 2", without("mirror DP-1 scale 2", "mirror"));
     try std.testing.expectEqualStrings("vrr mode 1920x1080@60 scale 2", screenWith("scale 1.5 vrr mode 1920x1080@60", "scale", "2"));
 }

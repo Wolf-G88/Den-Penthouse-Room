@@ -8,6 +8,7 @@ const view = @import("view.zig");
 const actions = @import("actions.zig");
 const output = @import("output.zig");
 const main = @import("main.zig");
+const input = @import("input.zig");
 const posix = std.posix;
 const gpa = S.gpa;
 
@@ -177,9 +178,10 @@ fn clean(o: *std.ArrayList(u8), s: []const u8) void {
 fn state() ?[]u8 {
     var o: std.ArrayList(u8) = .empty;
     o.print(gpa, "begin\ndesktop {d} {d}\nnight {s}\nrestarts {d}\n", .{ S.desk + 1, S.desks(), if (output.nightOn()) "on" else "off", main.shell_restarts }) catch return null;
+    if (std.mem.indexOfScalar(u8, input.layouts, ',') != null) o.print(gpa, "layout {d} {s}\n", .{ input.layoutNow() + 1, input.layouts }) catch {};
     for (S.outputs.items) |x| {
         const e = x.out;
-        o.print(gpa, "screen {s} {d} {d} {d} {d} {d:.2} {d} {d} {s}", .{ e.name, x.full.x, x.full.y, x.full.width, x.full.height, e.scale, e.transform, e.refresh, if (x.night_ok) "night" else "nonight" }) catch {};
+        o.print(gpa, "screen {s} {d} {d} {d} {d} {d:.2} {d} {d} {s}{s}{s}", .{ e.name, x.full.x, x.full.y, x.full.width, x.full.height, e.scale, e.transform, e.refresh, if (x.night_ok) "night" else "nonight", if (e.adaptive_sync_supported) " vrr" else "", if (x.twin) " twin" else if (!e.enabled and !output.asleep) " off" else "" }) catch {};
         var last: [2]i32 = .{ 0, 0 };
         var m = e.modes.next;
         while (m != &e.modes) : (m = m.*.next) {

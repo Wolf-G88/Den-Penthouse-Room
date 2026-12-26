@@ -36,6 +36,9 @@ const dev_l: c.zwlr_data_control_device_v1_listener = .{ .data_offer = onOffer, 
 const offer_l: c.zwlr_data_control_offer_v1_listener = .{ .offer = onMime };
 const source_l: c.zwlr_data_control_source_v1_listener = .{ .send = onSend, .cancelled = onCancelled };
 
+/// The settings window only pastes. Giving back what a closed program had
+/// copied is the panel's work.
+pub var only_read = false;
 pub fn init() void {
     const m = wl.data_control orelse return;
     dev = c.zwlr_data_control_manager_v1_get_data_device(m, wl.seat orelse return);
@@ -97,12 +100,14 @@ fn onSelection(_: ?*anyopaque, _: ?*c.zwlr_data_control_device_v1, o: ?*c.zwlr_d
     last_secret = false;
     for (x.has, 0..) |has, i| {
         // Files are remembered in any case, for pasting on the desktop.
-        if (!look.cfg.s.clipboard_history and (i < 1 or i > 3)) continue;
+        if (only_read and i > 0) break;
+        if (!only_read and !look.cfg.s.clipboard_history and (i < 1 or i > 3)) continue;
         if (!has or (i > png_form and x.has[png_form])) continue;
         fetch(x, i, if (i == 0) x.mime.? else forms[i]);
     }
 }
 fn restore(_: usize) void {
+    if (only_read) return;
     if (source == null and look.cfg.s.clipboard_history and !last_secret) offerKept();
 }
 fn fetch(x: *Offer, form: usize, mime: [:0]const u8) void {

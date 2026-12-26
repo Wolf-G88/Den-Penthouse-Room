@@ -17,7 +17,9 @@ pub const c = @cImport({
     @cInclude("libinput.h");
     @cInclude("wlr/render/allocator.h");
     @cInclude("wlr/render/wlr_renderer.h");
+    @cInclude("wlr/render/swapchain.h");
     @cInclude("wlr/interfaces/wlr_buffer.h");
+    @cInclude("wlr/interfaces/wlr_keyboard.h");
     @cInclude("wlr/types/wlr_buffer.h");
     @cInclude("wlr/types/wlr_compositor.h");
     @cInclude("wlr/types/wlr_cursor.h");
@@ -52,6 +54,7 @@ pub const c = @cImport({
     @cInclude("wlr/types/wlr_session_lock_v1.h");
     @cInclude("wlr/types/wlr_single_pixel_buffer_v1.h");
     @cInclude("wlr/types/wlr_subcompositor.h");
+    @cInclude("wlr/types/wlr_touch.h");
     @cInclude("wlr/types/wlr_viewporter.h");
     @cInclude("wlr/types/wlr_virtual_keyboard_v1.h");
     @cInclude("wlr/types/wlr_virtual_pointer_v1.h");

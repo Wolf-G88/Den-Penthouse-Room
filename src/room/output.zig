@@ -9,6 +9,8 @@ const layer = @import("layer.zig");
 const view = @import("view.zig");
 const ipc = @import("ipc.zig");
 const input = @import("input.zig");
+const zoom = @import("zoom.zig");
+const Pixels = @import("pixels.zig").Pixels;
 const gpa = S.gpa;
 
 pub const Output = struct {
@@ -19,12 +21,16 @@ pub const Output = struct {
     work: S.Box = std.mem.zeroes(S.Box),
     night_dirty: bool = true,
     night_ok: bool = true,
+    /// Shows the same as another screen. It has no place of its own then:
+    /// nothing is laid out on it and the mouse can't get lost there.
+    twin: bool = false,
+    pointer: ?*c.wlr_output_cursor = null,
     l_frame: c.wl_listener = std.mem.zeroes(c.wl_listener),
     l_state: c.wl_listener = std.mem.zeroes(c.wl_listener),
     l_destroy: c.wl_listener = std.mem.zeroes(c.wl_listener),
 
     fn onFrame(o: *Output, _: ?*anyopaque) void {
-        if (o.night_dirty) o.commitNight() else _ = c.wlr_scene_output_commit(o.so, null);
+        if (o.night_dirty) o.commitNight() else if (!zoom.frame(o)) _ = c.wlr_scene_output_commit(o.so, null);
         var now: c.struct_timespec = undefined;
         _ = c.clock_gettime(c.CLOCK_MONOTONIC, &now);
         c.wlr_scene_output_send_frame_done(o.so, &now);
@@ -64,8 +70,11 @@ pub const Output = struct {
             break;
         };
         layer.outputGone(o);
+        zoom.gone(o);
         gpa.destroy(o);
         if (!S.quitting) {
+            // Without the screen it copied a twin stands on its own.
+            for (S.outputs.items) |x| if (x.twin) x.configure();
             arrange();
             view.rescue();
         }
@@ -118,6 +127,9 @@ pub const Output = struct {
             if (@as(?*c.wlr_output_mode, @ptrCast(c.wlr_output_preferred_mode(o.out)))) |m| c.wlr_output_state_set_mode(&basic, m);
             if (!c.wlr_output_commit_state(o.out, &basic)) S.log.err("screen {s} did not accept any mode", .{C.str(o.out.name)});
         }
+        o.twin = false;
+        if (!w.off) if (w.mirror) |n| if (o.copies(n)) |of| return o.doubles(of);
+        o.showPointer(false);
         if (w.off) {
             c.wlr_output_layout_remove(S.layout, o.out);
             return;
@@ -126,6 +138,58 @@ pub const Output = struct {
         defer if (shut and own(o)) setPower(o.out, false);
         const lo = if (w.placed) c.wlr_output_layout_add(S.layout, o.out, w.x, w.y) else c.wlr_output_layout_add_auto(S.layout, o.out);
         if (lo != null) c.wlr_scene_output_layout_add_output(S.scene_layout, lo, o.so);
+    }
+    /// The screen of that name, if this one can show the same.
+    fn copies(o: *Output, name: []const u8) ?*Output {
+        for (S.outputs.items) |x| {
+            if (x == o or x.twin or !std.mem.eql(u8, C.str(x.out.name), name)) continue;
+            return if (c.wlr_output_layout_get(S.layout, x.out) != null) x else null;
+        }
+        return null;
+    }
+    fn doubles(o: *Output, of: *Output) void {
+        o.twin = true;
+        c.wlr_output_layout_remove(S.layout, o.out);
+        var a: S.Box = undefined;
+        c.wlr_output_layout_get_box(S.layout, of.out, &a);
+        if (a.width <= 0 or a.height <= 0) return;
+        // As big as it fits, all of it, in the middle.
+        var w: c_int = 0;
+        var h: c_int = 0;
+        c.wlr_output_transformed_resolution(o.out, &w, &h);
+        const k = @min(@as(f32, @floatFromInt(w)) / @as(f32, @floatFromInt(a.width)), @as(f32, @floatFromInt(h)) / @as(f32, @floatFromInt(a.height)));
+        var st: c.wlr_output_state = undefined;
+        c.wlr_output_state_init(&st);
+        defer c.wlr_output_state_finish(&st);
+        c.wlr_output_state_set_scale(&st, k);
+        _ = c.wlr_output_commit_state(o.out, &st);
+        c.wlr_output_effective_resolution(o.out, &w, &h);
+        c.wlr_scene_output_set_position(o.so, a.x - @divTrunc(w - a.width, 2), a.y - @divTrunc(h - a.height, 2));
+        o.showPointer(true);
+        c.wlr_output_schedule_frame(o.out);
+        S.log.info("screen {s} shows the same as {s}", .{ C.str(o.out.name), C.str(of.out.name) });
+    }
+    /// The mouse pointer belongs to the screens that are laid out, so a twin
+    /// draws its own.
+    fn showPointer(o: *Output, on: bool) void {
+        if (!on) {
+            if (o.pointer) |p| c.wlr_output_cursor_destroy(p);
+            o.pointer = null;
+            return;
+        }
+        if (o.pointer == null) o.pointer = c.wlr_output_cursor_create(o.out);
+        const p = o.pointer orelse return;
+        _ = c.wlr_xcursor_manager_load(S.xcursor, o.out.scale);
+        const x: *c.wlr_xcursor = c.wlr_xcursor_manager_get_xcursor(S.xcursor, "default", o.out.scale) orelse return;
+        const im: *c.wlr_xcursor_image = x.images[0];
+        const b = Pixels.create(@intCast(im.width), @intCast(im.height)) orelse return;
+        defer c.wlr_buffer_drop(&b.base);
+        @memcpy(std.mem.sliceAsBytes(b.px), im.buffer[0 .. b.px.len * 4]);
+        _ = c.wlr_output_cursor_set_buffer(p, &b.base, @intCast(im.hotspot_x), @intCast(im.hotspot_y));
+        o.follow();
+    }
+    fn follow(o: *Output) void {
+        if (o.pointer) |p| _ = c.wlr_output_cursor_move(p, S.cursor.x - @as(f64, @floatFromInt(o.so.x)), S.cursor.y - @as(f64, @floatFromInt(o.so.y)));
     }
     fn autoScale(o: *Output, mode: ?*c.wlr_output_mode) f32 {
         const m = mode orelse return 1;
@@ -157,9 +221,10 @@ test guessScale {
     try eq(@as(f32, 2), guessScale(2880, 302)); // laptop
 }
 
-pub const Want = struct { off: bool = false, scale: f32 = 0, w: i32 = 0, h: i32 = 0, hz: i32 = 0, x: i32 = 0, y: i32 = 0, placed: bool = false, turn: c_uint = 0, vrr: bool = false };
+pub const Want = struct { off: bool = false, scale: f32 = 0, w: i32 = 0, h: i32 = 0, hz: i32 = 0, x: i32 = 0, y: i32 = 0, placed: bool = false, turn: c_uint = 0, vrr: bool = false, mirror: ?[]const u8 = null };
 
-/// `off`, `scale 1.5`, `mode 2560x1440@144`, `at 1920,0`, `turn 90`, `vrr`, in any order.
+/// `off`, `scale 1.5`, `mode 2560x1440@144`, `at 1920,0`, `turn 90`, `vrr`,
+/// `mirror DP-1`, in any order.
 pub fn parse(v: []const u8) Want {
     var w: Want = .{};
     var it = std.mem.tokenizeAny(u8, v, " \t");
@@ -168,6 +233,8 @@ pub fn parse(v: []const u8) Want {
             w.off = true;
         } else if (std.mem.eql(u8, t, "vrr")) {
             w.vrr = true;
+        } else if (std.mem.eql(u8, t, "mirror")) {
+            w.mirror = it.next();
         } else if (std.mem.eql(u8, t, "scale")) {
             const n = std.fmt.parseFloat(f32, it.next() orelse break) catch continue;
             if (n >= 0.5 and n <= 4) w.scale = n;
@@ -245,6 +312,7 @@ fn onNew(_: *@TypeOf(links), d: ?*anyopaque) void {
     hook(o, "l_destroy", &out.events.destroy, Output.onDestroy);
     o.configure();
     _ = c.wlr_xcursor_manager_load(S.xcursor, out.scale);
+    for (S.outputs.items) |x| if (x != o and wantsTwin(x)) x.configure();
     arrange();
 }
 
@@ -268,11 +336,21 @@ pub fn arrange() void {
 }
 
 pub fn reconfigure() void {
-    for (S.outputs.items) |o| {
+    // Twins last: the screen they copy has to be in place.
+    for ([_]bool{ false, true }) |last| for (S.outputs.items) |o| {
+        if (wantsTwin(o) != last) continue;
         o.configure();
         _ = c.wlr_xcursor_manager_load(S.xcursor, o.out.scale);
-    }
+    };
     arrange();
+}
+fn wantsTwin(o: *Output) bool {
+    for (S.cfg.screens.items) |l| if (std.mem.eql(u8, l[0], C.str(o.out.name))) return parse(l[1]).mirror != null;
+    return false;
+}
+/// The mouse moved.
+pub fn twins() void {
+    for (S.outputs.items) |o| if (o.twin) o.follow();
 }
 
 fn applyConfig(cf: *c.wlr_output_configuration_v1, commit: bool) void {
@@ -324,7 +402,7 @@ pub fn sleep(off: bool) void {
     asleep = off;
     for (S.outputs.items) |o| {
         var it: ?*c.wlr_output_layout_output = @ptrCast(c.wlr_output_layout_get(S.layout, o.out));
-        if (it != null and !(shut and own(o))) setPower(o.out, !off);
+        if ((it != null or o.twin) and !(shut and own(o))) setPower(o.out, !off);
         it = null;
         if (!off) o.night_dirty = true;
     }
@@ -398,6 +476,7 @@ fn nightTick(_: ?*anyopaque) callconv(.c) c_int {
 
 test "screen lines" {
     const t = std.testing;
+    try t.expectEqualStrings("DP-1", parse("vrr mirror DP-1 scale 2").mirror.?);
     const w = parse("mode 2560x1440@144 scale 1.25 at -1920,0 turn 90 vrr junk");
     try t.expectEqual(@as(i32, 2560), w.w);
     try t.expectEqual(@as(i32, 144000), w.hz);

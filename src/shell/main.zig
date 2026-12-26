@@ -24,6 +24,8 @@ const shot = @import("shot.zig");
 const set = @import("set.zig");
 const ai = @import("ai.zig");
 const agent = @import("agent.zig");
+const card = @import("card.zig");
+const guard = @import("guard.zig");
 const posix = std.posix;
 const gpa = std.heap.c_allocator;
 pub const std_options: std.Options = .{ .log_level = .info };
@@ -107,6 +109,14 @@ fn onConfig(_: usize) void {
     }
     if (any) run.after(60, reload, 0);
 }
+/// Also when the folder was missing until now.
+pub fn watchDesk() void {
+    if (watch_desk >= 0 or settings_only) return;
+    const d = desk.userDir("DESKTOP");
+    @import("save.zig").makeAll(d) catch {};
+    watch_desk = watchDir(d);
+    if (watch_desk >= 0) run.watch(watch_desk, onDesk, 0);
+}
 fn onDesk(_: usize) void {
     var b: [4096]u8 align(8) = undefined;
     while ((posix.read(watch_desk, &b) catch 0) > 0) {}
@@ -134,6 +144,7 @@ fn reload(_: usize) void {
         const n0 = @as(usize, @intFromBool(a.ai_claude)) + @intFromBool(a.ai_codex) + @intFromBool(a.ai_copilot);
         if (n0 != ai.onCount() or a.ai_style != b.ai_style) desk.aiShape(ai.heightFor(n0, a.ai_style));
         ai.changed();
+        guard.programs();
         panel.redraw();
         desk.tick(true);
         if (pop.cur) |s| s.redraw();
@@ -167,7 +178,9 @@ fn onChange() void {
     if (sum != screen_sum) {
         screen_sum = sum;
         desk.place();
+        card.moved();
     }
+    card.changed();
     panel.redraw();
     if (!told) {
         told = true;
@@ -206,7 +219,7 @@ fn onAt(name: []const u8) void {
     };
 }
 fn onDo(line: []const u8) void {
-    if (settings_only) return;
+    if (settings_only) return if (std.mem.startsWith(u8, line, "caught ")) set.caught(line[7..]);
     var it = std.mem.tokenizeScalar(u8, line, ' ');
     const verb = it.next() orelse return;
     const rest = std.mem.trim(u8, line[verb.len..], " ");
@@ -227,8 +240,14 @@ fn onDo(line: []const u8) void {
         desk.growWidget(n, std.fmt.parseInt(i32, by, 10) catch return);
     }
     if (eql(u8, verb, "carry")) panel.carry(it.next(), it.next(), it.next());
+    if (eql(u8, verb, "icon-out")) desk.pickUp();
     if (eql(u8, verb, "icon-size")) desk.stepIcons(eql(u8, rest, "up"));
     if (eql(u8, verb, "power")) @import("power.zig").open();
+    if (eql(u8, verb, "saver")) if (eql(u8, rest, "on")) @import("saver.zig").start() else @import("saver.zig").stop();
+    if (eql(u8, verb, "leaving")) card.leaving(rest);
+    if (eql(u8, verb, "keep-screen")) card.screen(std.fmt.parseInt(i64, rest, 10) catch 0);
+    if (eql(u8, verb, "hung")) card.stuck(std.fmt.parseInt(u32, rest, 10) catch return);
+    if (eql(u8, verb, "launch")) run.start(rest, "");
     if (eql(u8, verb, "window-menu")) @import("more.zig").window(std.fmt.parseInt(u32, rest, 10) catch return, room.at_x, room.at_y, false);
 }
 fn minute(_: usize) void {
@@ -256,6 +275,7 @@ fn numbers(_: usize) void {
     }
     if (beat % 15 == 0) {
         sys.slow();
+        guard.battery();
         panel.redraw();
     }
     run.after(2000, numbers, 0);
@@ -296,7 +316,7 @@ pub fn main() !u8 {
     room.connect() catch |e| if (!settings_only) return e;
     if (!conf.safe_mode or settings_only) {
         const d = conf.path(gpa, "");
-        std.fs.cwd().makePath(d) catch {};
+        @import("save.zig").makeAll(d) catch {};
         watch_cfg = watchDir(d);
         if (watch_cfg >= 0) {
             const t = conf.path(gpa, "themes");
@@ -317,8 +337,8 @@ pub fn main() !u8 {
         @import("tasks.zig").init();
         quick.init();
         agent.init();
-        watch_desk = watchDir(desk.userDir("DESKTOP"));
-        if (watch_desk >= 0) run.watch(watch_desk, onDesk, 0);
+        guard.programs();
+        watchDesk();
         nextMinute();
         run.after(1000, numbers, 0);
     }

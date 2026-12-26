@@ -49,6 +49,40 @@ pub fn copy(p: []const u8, cut: bool) void {
     const u = uri(a, p);
     clip.giveFiles(p, std.fmt.allocPrint(a, "{s}\r\n", .{u}) catch return, std.fmt.allocPrint(a, "{s}\n{s}", .{ if (cut) "cut" else "copy", u }) catch return, cut);
 }
+/// Several files, one address to a line.
+pub fn uris(a: std.mem.Allocator, l: []const []const u8) []const u8 {
+    var o: std.ArrayList(u8) = .empty;
+    for (l) |p| o.print(a, "{s}\r\n", .{uri(a, p)}) catch break;
+    return o.items;
+}
+pub fn copyAll(l: []const []const u8, cut: bool) void {
+    if (l.len == 1) return copy(l[0], cut);
+    var ar = std.heap.ArenaAllocator.init(gpa);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const text = std.mem.join(a, "\n", l) catch return;
+    var g: std.ArrayList(u8) = .empty;
+    g.appendSlice(a, if (cut) "cut" else "copy") catch return;
+    for (l) |p| g.print(a, "\n{s}", .{uri(a, p)}) catch return;
+    clip.giveFiles(text, uris(a, l), g.items, cut);
+}
+/// Dropped on a folder: moved into it, or copied from another disk.
+pub fn moveInto(dir: []const u8, l: []const []const u8) void {
+    var ar = std.heap.ArenaAllocator.init(gpa);
+    defer ar.deinit();
+    const a = ar.allocator();
+    var cmd: std.ArrayList(u8) = .empty;
+    var taken: std.StringHashMapUnmanaged(void) = .empty;
+    for (l) |p| {
+        if (std.mem.eql(u8, p, dir) or std.mem.eql(u8, std.fs.path.dirname(p) orelse "", dir)) continue;
+        const to = freeName(a, dir, std.fs.path.basename(p), &taken) orelse continue;
+        cmd.print(a, "mv -n -T -- {s} {s} 2>&1\n", .{ run.quote(a, p), run.quote(a, to) }) catch return;
+    }
+    if (cmd.items.len > 0) run.ask(cmd.items, "", 0, onMoved);
+}
+fn onMoved(t: []const u8, _: usize) void {
+    if (t.len > 0) notify.say("dialog-error", "Not everything was moved", std.mem.trim(u8, t, "\n "), "");
+}
 /// Puts the copied files into a folder, under a free name if theirs is taken.
 pub fn paste(dir: []const u8) void {
     const got = clip.files() orelse return;
@@ -112,7 +146,7 @@ pub fn terminalIn(dir: []const u8) void {
     defer ar.deinit();
     const a = ar.allocator();
     const own = look.cfg.s.apps_terminal;
-    run.spawn(std.fmt.allocPrint(a, "cd {s} || exit; {s}", .{ run.quote(a, dir), if (own.len > 0) own else "for t in foot konsole kitty alacritty gnome-terminal ptyxis xfce4-terminal x-terminal-emulator xterm; do command -v $t >/dev/null && exec $t; done" }) catch return);
+    run.spawn(std.fmt.allocPrint(a, "cd {s} || exit; {s}", .{ run.quote(a, dir), if (own.len > 0) own else common.conf.any_terminal }) catch return);
 }
 pub fn hasPenthouse() bool {
     var it = std.mem.tokenizeScalar(u8, look.cfg.s.apps_files, ' ');
@@ -218,7 +252,7 @@ fn startWith(i: usize) void {
         \\unset IFS
         \\exec {s}{s} "$f"
     ;
-    run.spawn(std.fmt.allocPrint(a, cmd, .{ run.quote(a, with), run.quote(a, x.id), if (x.term) "${TERMINAL:-x-terminal-emulator} -e " else "", x.exec }) catch return);
+    run.start(std.fmt.allocPrint(a, cmd, .{ run.quote(a, with), run.quote(a, x.id), if (x.term) "${TERMINAL:-x-terminal-emulator} -e " else "", x.exec }) catch return, x.name);
 }
 /// What a program offers besides opening, such as a private window. The
 /// memory is the menu's own.
@@ -352,10 +386,17 @@ fn onEmptied(t: []const u8, _: usize) void {
     if (t.len > 0) notify.say("dialog-error", "The trash could not be emptied completely", std.mem.trim(u8, t, "\n "), "") else notify.say("user-trash", "The trash is empty", "", "");
 }
 pub fn toTrash(p: []const u8) void {
+    allToTrash(&.{p});
+}
+pub fn allToTrash(l: []const []const u8) void {
     var ar = std.heap.ArenaAllocator.init(gpa);
     defer ar.deinit();
     const a = ar.allocator();
-    run.ask(std.fmt.allocPrint(a, "gio trash -- {s} 2>&1", .{run.quote(a, p)}) catch return, "", 0, onTrash);
+    var cmd: std.ArrayList(u8) = .empty;
+    cmd.appendSlice(a, "gio trash --") catch return;
+    for (l) |p| cmd.print(a, " {s}", .{run.quote(a, p)}) catch return;
+    cmd.appendSlice(a, " 2>&1") catch return;
+    run.ask(cmd.items, "", 0, onTrash);
 }
 fn onTrash(t: []const u8, _: usize) void {
     if (t.len > 0) notify.say("user-trash", "It was not moved to the trash", std.mem.trim(u8, t, "\n "), "");

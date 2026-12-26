@@ -65,17 +65,15 @@ pub fn openDir(p: []const u8) void {
     var ar = std.heap.ArenaAllocator.init(gpa);
     defer ar.deinit();
     const a = ar.allocator();
-    const cmd = look.cfg.s.apps_files;
-    const name = cmd[0 .. std.mem.indexOfScalar(u8, cmd, ' ') orelse cmd.len];
-    const at = run.quote(a, p);
-    run.spawn(std.fmt.allocPrint(a, "command -v {s} >/dev/null || exec xdg-open {s}; exec {s} {s}", .{ name, at, cmd, at }) catch return);
+    const b = a.alloc(u8, 8192) catch return;
+    run.spawn(conf.filesCommand(b, look.cfg.s.apps_files, run.quote(a, p)));
 }
 
 // Wallpaper
 
 
 var walls: std.ArrayList(*Surf) = .empty;
-const wall_do: wl.Do = .{ .draw = drawWall, .press = pressWall, .closed = goneWall };
+const wall_do: wl.Do = .{ .draw = drawWall, .press = pressWall, .motion = moveWall, .release = letWall, .key = deskKey, .closed = goneWall };
 fn goneWall(s: *Surf) void {
     remove(&walls, s);
 }
@@ -89,7 +87,7 @@ pub fn screens() void {
     outer: for (wl.outs.items) |o| {
         if (!o.ready) continue;
         for (walls.items) |w| if (w.o.out == o) continue :outer;
-        const s = Surf.layered(.{ .name = "den-room-wall", .do = &wall_do, .layer = c.ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND, .anchor = 15, .zone = -1, .out = o, .clear = false, .still = true }) orelse continue;
+        const s = Surf.layered(.{ .name = "den-room-wall", .do = &wall_do, .layer = c.ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND, .keys = c.ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND, .anchor = 15, .zone = -1, .out = o, .clear = false, .still = true }) orelse continue;
         walls.append(gpa, s) catch {};
     }
     place();
@@ -211,8 +209,193 @@ fn sample(px: [*]const u8, w: i32, h: i32, x: f32, y: f32, k: f32) u32 {
 }
 fn pressWall(s: *Surf, b: u32, x: f32, y: f32) void {
     panel.here = s.o.out.?.name;
+    if (b == c.BTN_LEFT) {
+        const m = wl.modsNow();
+        if (!m.ctrl and !m.shift) select(null);
+        band.from = .{ x, y };
+        band.wall = s;
+        return;
+    }
     select(null);
     if (b == c.BTN_RIGHT) deskMenu(@intFromFloat(x), @intFromFloat(y));
+}
+
+// A frame drawn over the desktop with the mouse takes the icons in it
+
+var band: struct { from: ?[2]f32 = null, wall: ?*Surf = null, surf: ?*Surf = null } = .{};
+const band_do: wl.Do = .{ .draw = drawBand, .closed = goneBand };
+fn drawBand(s: *Surf, p: *Paint) void {
+    p.shade(.{ .w = s.w, .h = s.h }, look.th.accent_deep, 90);
+    for ([_]gfx.Rect{ .{ .w = s.w, .h = 1 }, .{ .y = s.h - 1, .w = s.w, .h = 1 }, .{ .w = 1, .h = s.h }, .{ .x = s.w - 1, .w = 1, .h = s.h } }) |r| p.shade(r, look.th.accent, 256);
+}
+fn goneBand(_: *Surf) void {
+    band.surf = null;
+}
+fn moveWall(s: *Surf, x1: f32, y1: f32) void {
+    const f = band.from orelse return;
+    if (band.wall != s) return;
+    const x = std.math.clamp(x1, 0, @as(f32, @floatFromInt(s.w)));
+    const y = std.math.clamp(y1, 0, @as(f32, @floatFromInt(s.h)));
+    if (band.surf == null and @abs(x - f[0]) + @abs(y - f[1]) < 8) return;
+    const r: gfx.Rect = .{ .x = @intFromFloat(@min(x, f[0])), .y = @intFromFloat(@min(y, f[1])), .w = @max(2, @as(i32, @intFromFloat(@abs(x - f[0])))), .h = @max(2, @as(i32, @intFromFloat(@abs(y - f[1])))) };
+    if (band.surf) |b| {
+        b.resize(r.w, r.h);
+        b.move(.{ r.y, 0, 0, r.x });
+        b.redraw();
+    } else band.surf = Surf.layered(.{ .name = "den-room-band", .do = &band_do, .layer = c.ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM, .w = r.w, .h = r.h, .anchor = c.ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | c.ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT, .zone = -1, .margin = .{ r.y, 0, 0, r.x }, .out = s.o.out, .ghost = true });
+    if (s.o.out != mainOut()) return;
+    const more = wl.modsNow().ctrl or wl.modsNow().shift;
+    for (things.items) |t| if (t.kind == .icon) {
+        const in = t.x < r.x + r.w and r.x < t.x + t.w and t.y < r.y + r.h and r.y < t.y + t.h;
+        light(t, in or (more and t.sel));
+    };
+}
+fn letWall(_: *Surf, _: u32, _: f32, _: f32) void {
+    band.from = null;
+    if (band.surf) |b| b.close();
+    band.surf = null;
+}
+/// Keys while the desktop was clicked last.
+fn deskKey(_: *Surf, k: wl.Key) void {
+    var ar = std.heap.ArenaAllocator.init(gpa);
+    defer ar.deinit();
+    const a = ar.allocator();
+    switch (k.sym) {
+        c.XKB_KEY_Escape => select(null),
+        c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => openAll(0),
+        c.XKB_KEY_Delete, c.XKB_KEY_KP_Delete => trashAll(0),
+        c.XKB_KEY_F2 => if (selected) |t| if (movable(t)) files.rename(t.path, t.name, t.exec.len > 0, .{ t.x, t.y + t.h }),
+        c.XKB_KEY_a, c.XKB_KEY_A => if (k.mods.ctrl) {
+            for (things.items) |t| if (t.kind == .icon) light(t, true);
+        } else jump(k.text),
+        c.XKB_KEY_c, c.XKB_KEY_C, c.XKB_KEY_x, c.XKB_KEY_X => if (k.mods.ctrl) {
+            const l = chosen(a);
+            if (l.len > 0) files.copyAll(l, k.sym == c.XKB_KEY_x or k.sym == c.XKB_KEY_X);
+        } else jump(k.text),
+        c.XKB_KEY_v, c.XKB_KEY_V => if (k.mods.ctrl) pasteHere(0) else jump(k.text),
+        c.XKB_KEY_Left => walk(-1, 0),
+        c.XKB_KEY_Right => walk(1, 0),
+        c.XKB_KEY_Up => walk(0, -1),
+        c.XKB_KEY_Down => walk(0, 1),
+        else => if (!k.mods.ctrl and !k.mods.alt) jump(k.text),
+    }
+}
+/// To the next icon in a direction.
+fn walk(dx: i32, dy: i32) void {
+    const s = selected orelse {
+        for (things.items) |t| if (t.kind == .icon) return select(t);
+        return;
+    };
+    var best: ?*Thing = null;
+    var far: i32 = std.math.maxInt(i32);
+    for (things.items) |t| {
+        if (t == s or t.kind != .icon) continue;
+        const along = (t.x - s.x) * dx + (t.y - s.y) * dy;
+        const aside = @as(i32, @intCast(@abs((t.x - s.x) * dy + (t.y - s.y) * dx)));
+        if (along < 10 or along + 3 * aside >= far) continue;
+        far = along + 3 * aside;
+        best = t;
+    }
+    if (best) |t| select(t);
+}
+/// To the next icon whose name starts with what was typed.
+fn jump(text: []const u8) void {
+    if (text.len == 0 or text[0] <= ' ') return;
+    const n = things.items.len;
+    const from = for (things.items, 0..) |t, i| {
+        if (t == selected) break i + 1;
+    } else 0;
+    for (0..n) |i| {
+        const t = things.items[(from + i) % n];
+        if (t.kind == .icon and std.ascii.startsWithIgnoreCase(t.name, text)) return select(t);
+    }
+}
+/// Home and the trash stay what and where they are.
+fn movable(t: *const Thing) bool {
+    return t.kind == .icon and !std.mem.eql(u8, t.path, "trash:") and !std.mem.eql(u8, t.path, std.posix.getenv("HOME") orelse "/");
+}
+fn chosen(a: std.mem.Allocator) []const []const u8 {
+    var o: std.ArrayList([]const u8) = .empty;
+    for (things.items) |t| if (t.sel and movable(t)) o.append(a, a.dupe(u8, t.path) catch break) catch break;
+    return o.items;
+}
+fn howMany() usize {
+    var n: usize = 0;
+    for (things.items) |t| n += @intFromBool(t.sel);
+    return n;
+}
+fn openAll(_: usize) void {
+    // Opening some can change the list.
+    var l: [12]*Thing = undefined;
+    var n: usize = 0;
+    for (things.items) |t| if (t.sel and n < l.len) {
+        l[n] = t;
+        n += 1;
+    };
+    for (l[0..n]) |t| open(t);
+}
+fn trashAll(_: usize) void {
+    var ar = std.heap.ArenaAllocator.init(gpa);
+    defer ar.deinit();
+    const l = chosen(ar.allocator());
+    if (l.len > 0) files.allToTrash(l);
+}
+fn copyAll(cut: usize) void {
+    var ar = std.heap.ArenaAllocator.init(gpa);
+    defer ar.deinit();
+    const l = chosen(ar.allocator());
+    if (l.len > 0) files.copyAll(l, cut == 1);
+}
+/// The icon that would take what is being dragged.
+var target: ?*Thing = null;
+fn aim(t: ?*Thing) void {
+    if (target == t) return;
+    const old = target;
+    target = t;
+    for ([_]?*Thing{ old, t }) |x| if (x) |y| if (y.surf) |s| s.redraw();
+}
+fn under(held: *Thing, x: i32, y: i32) ?*Thing {
+    if (!movable(held)) return null;
+    for (things.items) |t| {
+        if (t == held or t.sel or t.kind != .icon or (!t.dir and t.exec.len == 0)) continue;
+        // The middle of it, so that icons can still be put side by side.
+        if (x >= t.x + @divTrunc(t.w, 6) and x < t.x + t.w - @divTrunc(t.w, 6) and y >= t.y and y < t.y + t.h - 10) return t;
+    }
+    return null;
+}
+fn putBack() void {
+    for (things.items) |t| if (t.sel) {
+        t.want = t.from;
+        t.go();
+    };
+}
+fn dropOn(t: *Thing) void {
+    var ar = std.heap.ArenaAllocator.init(gpa);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const l = chosen(a);
+    if (l.len == 0) return;
+    if (std.mem.eql(u8, t.path, "trash:")) return files.allToTrash(l);
+    if (t.dir) return files.moveInto(t.path, l);
+    var cmd: std.ArrayList(u8) = .empty;
+    cmd.appendSlice(a, t.exec) catch return;
+    for (l) |p| cmd.print(a, " {s}", .{run.quote(a, p)}) catch return;
+    run.start(cmd.items, t.name);
+}
+/// The mouse took an icon over a window: from here on it is files that are
+/// dragged, for the program in there.
+pub fn pickUp() void {
+    const t = for (things.items) |t| {
+        if (t.kind == .icon and t.down != null and t.dragged) break t;
+    } else return;
+    var ar = std.heap.ArenaAllocator.init(gpa);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const l = chosen(a);
+    if (l.len == 0 or !wl.dragFiles(files.uris(a, l))) return;
+    t.down = null;
+    aim(null);
+    putBack();
 }
 
 // Things that can be dragged and stay where they are put
@@ -237,6 +420,9 @@ const Thing = struct {
     sent: [2]i32 = .{ 0, 0 },
     flying: bool = false,
     down: ?[2]f32 = null,
+    /// Where it was before it was dragged.
+    from: [2]i32 = .{ 0, 0 },
+    sel: bool = false,
     dragged: bool = false,
     clicked: i64 = 0,
 
@@ -348,10 +534,14 @@ fn goneThing(s: *Surf) void {
     s.ctx(Thing).surf = null;
 }
 fn select(t: ?*Thing) void {
-    if (selected == t) return;
-    const old = selected;
     selected = t;
-    for ([_]?*Thing{ old, t }) |x| if (x) |y| if (y.surf) |s| s.redraw();
+    for (things.items) |x| light(x, x == t);
+}
+fn light(t: *Thing, on: bool) void {
+    if (t.sel == on) return;
+    t.sel = on;
+    if (on) selected = t else if (selected == t) selected = null;
+    if (t.surf) |s| s.redraw();
 }
 pub const all_widgets = [_][]const u8{ "clock", "system", "cpu", "memory", "disk", "network", "ai" };
 pub const widget_names = [_][]const u8{ "Clock", "System", "Processor cores", "Memory", "Disk", "Network", "AI usage" };
@@ -384,6 +574,7 @@ pub fn hasWidget(name: []const u8) bool {
 /// Reads the settings and the Desktop folder again.
 pub fn rebuild(all: bool) void {
     selected = null;
+    target = null;
     if (all) for (walls.items) |w| w.redraw();
     for (things.items) |t| t.free();
     things.clearRetainingCapacity();
@@ -554,12 +745,12 @@ pub fn place() void {
                 column = @max(column, t.w);
                 t.want = .{ wx - t.w, wy };
                 // Below whatever the user has put here.
-                const under = for (things.items) |q| {
+                const covers = for (things.items) |q| {
                     if (q == t or q.kind == .icon) continue;
                     const u = find(saved, q.key) orelse continue;
                     if (t.want[0] < u[0] + q.w and u[0] < t.want[0] + t.w and wy < u[1] + q.h and u[1] < wy + t.h) break u[1] + q.h;
                 } else null;
-                wy = (under orelse break) + 12;
+                wy = (covers orelse break) + 12;
             }
             wy += t.h + 12;
         } else continue;
@@ -608,7 +799,11 @@ fn find(text: []const u8, key: []const u8) ?[2]i32 {
 fn pressThing(s: *Surf, b: u32, x: f32, y: f32) void {
     const t = s.ctx(Thing);
     panel.here = s.o.out.?.name;
-    select(if (t.kind == .icon) t else null);
+    const m = wl.modsNow();
+    if (t.kind != .icon) select(null) else if (b == c.BTN_LEFT and (m.ctrl or m.shift)) {
+        light(t, !t.sel);
+        if (!t.sel) return;
+    } else if (!t.sel) select(t);
     if (b == c.BTN_LEFT) {
         t.down = .{ x, y };
         t.dragged = false;
@@ -618,26 +813,44 @@ fn moveThing(s: *Surf, x: f32, y: f32) void {
     const t = s.ctx(Thing);
     const d = t.down orelse return;
     if (!t.dragged and @abs(x - d[0]) + @abs(y - d[1]) < 6) return;
+    if (!t.dragged) for (things.items) |q| {
+        q.from = q.want;
+    };
     t.dragged = true;
     const z = sizeOf(s.o.out.?);
     t.want = .{ std.math.clamp(t.x + @as(i32, @intFromFloat(x - d[0])), 0, @max(0, z[0] - t.w)), std.math.clamp(t.y + @as(i32, @intFromFloat(y - d[1])), 0, @max(0, z[1] - t.h)) };
     t.go();
+    if (t.kind != .icon) return;
+    // The other chosen ones come along.
+    for (things.items) |q| if (q.sel and q != t) {
+        q.want = .{ std.math.clamp(q.from[0] + t.want[0] - t.from[0], 0, @max(0, z[0] - q.w)), std.math.clamp(q.from[1] + t.want[1] - t.from[1], 0, @max(0, z[1] - q.h)) };
+        q.go();
+    };
+    aim(under(t, t.x + @as(i32, @intFromFloat(x)), t.y + @as(i32, @intFromFloat(y))));
 }
 fn letThing(s: *Surf, b: u32, _: f32, _: f32) void {
     const t = s.ctx(Thing);
     if (b != c.BTN_LEFT or t.down == null) return;
     t.down = null;
     if (t.dragged) {
+        if (target) |q| {
+            aim(null);
+            putBack();
+            return dropOn(q);
+        }
         // Line up neatly without jumping far.
         const g: i32 = if (t.kind == .icon) 4 else 2;
-        t.want = .{ @divTrunc(t.want[0] + @divTrunc(g, 2), g) * g, @divTrunc(t.want[1] + @divTrunc(g, 2), g) * g };
-        t.go();
-        keepSpot(t);
+        for (things.items) |q| if (q == t or (t.kind == .icon and q.sel)) {
+            q.want = .{ @divTrunc(q.want[0] + @divTrunc(g, 2), g) * g, @divTrunc(q.want[1] + @divTrunc(g, 2), g) * g };
+            q.go();
+            keepSpot(q);
+        };
         return;
     }
     if (t.kind == .ai and ai.onCount() == 0) return main.settings("ai");
     if (t.kind != .icon) return;
     const now = std.time.milliTimestamp();
+    if (howMany() > 1 and !wl.modsNow().ctrl and !wl.modsNow().shift) select(t);
     if (now - t.clicked < 450) {
         t.clicked = 0;
         open(t);
@@ -645,9 +858,10 @@ fn letThing(s: *Surf, b: u32, _: f32, _: f32) void {
 }
 fn leaveThing(s: *Surf) void {
     s.ctx(Thing).down = null;
+    aim(null);
 }
 fn open(t: *Thing) void {
-    if (t.exec.len > 0) return run.spawn(t.exec);
+    if (t.exec.len > 0) return run.start(t.exec, t.name);
     if (t.dir) return openDir(t.path);
     var ar = std.heap.ArenaAllocator.init(gpa);
     defer ar.deinit();
@@ -666,6 +880,18 @@ fn thingMenu(t: *Thing, x: i32, y: i32) void {
     const a = pop.fresh();
     menu_thing = a.dupe(u8, t.key) catch return;
     menu_xy = .{ x, y };
+    if (t.kind == .icon and howMany() > 1) {
+        const n = howMany();
+        pop.add(.{ .label = std.fmt.allocPrint(a, "Open all {d}", .{n}) catch "Open", .go = openAll });
+        const l = chosen(a);
+        if (l.len > 0) {
+            pop.add(.{ .label = "", .line = true });
+            pop.add(.{ .label = "Cut", .go = copyAll, .arg = 1 });
+            pop.add(.{ .label = "Copy", .go = copyAll });
+            pop.add(.{ .label = std.fmt.allocPrint(a, "Move {d} to trash", .{l.len}) catch "Move to trash", .go = trashAll, .danger = true });
+        }
+        return pop.show(x, y, false);
+    }
     if (t.kind == .icon) {
         pop.add(.{ .label = "Open", .go = menuOpen });
         if (std.mem.eql(u8, t.path, "trash:")) {
@@ -799,7 +1025,7 @@ fn deskMenu(x: i32, y: i32) void {
     pop.add(.{ .label = "New folder", .go = newFolder });
     if (clip.files() != null) pop.add(.{ .label = "Paste", .go = pasteHere });
     pop.add(.{ .label = "", .line = true });
-    pop.add(.{ .label = "Wallpaper and colours", .sign = .screen, .go = panel.openSettings, .arg = 2 });
+    pop.add(.{ .label = "Wallpaper and colors", .sign = .screen, .go = panel.openSettings, .arg = 2 });
     pop.add(.{ .label = "Widgets", .go = widgetMenu, .more = true });
     pop.add(.{ .label = "Desktop icons", .ticked = look.cfg.s.desktop_icons, .go = flipIcons });
     pop.add(.{ .label = "Icon size", .go = sizeMenu, .more = true });
@@ -866,13 +1092,17 @@ pub fn usualSizes() void {
     conf.write("layout.conf", o.items) catch {};
 }
 fn newFolder(_: usize) void {
-    var d = std.fs.cwd().openDir(userDir("DESKTOP"), .{}) catch return;
+    const dir = userDir("DESKTOP");
+    @import("save.zig").makeAll(dir) catch {};
+    main.watchDesk();
+    var d = std.fs.cwd().openDir(dir, .{}) catch return notify.say("dialog-error", "The folder was not made", "Your Desktop folder can't be opened.", "");
     defer d.close();
     var b: [40]u8 = undefined;
     var i: u32 = 1;
     while (i < 100) : (i += 1) {
         const n = if (i == 1) "New folder" else std.fmt.bufPrint(&b, "New folder {d}", .{i}) catch return;
-        d.makeDir(n) catch |e| if (e == error.PathAlreadyExists) continue;
+        d.makeDir(n) catch |e| if (e == error.PathAlreadyExists) continue else return notify.say("dialog-error", "The folder was not made", if (e == error.NoSpaceLeft) "The disk is full." else "Your Desktop folder does not let anything be written to it.", "");
+        refresh(0);
         return;
     }
 }
@@ -1013,7 +1243,7 @@ pub fn title(p: *Paint, a: []const u8, b: []const u8, w: i32) void {
     _ = p.text(.{ .x = 100, .y = 10, .w = w - 118, .h = 26 }, b, look.font(), look.th.text, .{ .right = true });
 }
 fn drawIcon(t: *Thing, p: *Paint) void {
-    const on = selected == t;
+    const on = t.sel or target == t;
     if (on) {
         p.shade(.{ .w = t.w, .h = t.h }, look.th.accent_deep, 120);
         p.shade(.{ .y = t.h - 2, .w = t.w, .h = 2 }, look.th.accent, 256);

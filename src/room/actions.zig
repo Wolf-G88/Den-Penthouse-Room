@@ -10,6 +10,10 @@ const lock = @import("lock.zig");
 const main = @import("main.zig");
 const conf = @import("common").conf;
 const c = @import("c.zig").c;
+const input = @import("input.zig");
+const leave = @import("leave.zig");
+const trial = @import("trial.zig");
+const zoom = @import("zoom.zig");
 
 fn deskArg(a: []const u8) ?usize {
     const n = S.desks();
@@ -72,7 +76,7 @@ pub fn tryRun(line: []const u8) bool {
         S.spawn(cmd);
         return true;
     }
-    const act = std.meta.stringToEnum(enum { files, terminal, tasks, close, minimize, maximize, fullscreen, snap, desktop, send, overview, @"switch", @"switch-back", @"show-desktop", night, @"screens-off", lock, @"restart-shell", reload, logout, @"focus-next", menu, settings, screenshot, clipboard, volume, microphone, brightness, media, power, @"window-menu", @"resize-widget" }, verb) orelse return false;
+    const act = std.meta.stringToEnum(enum { files, terminal, tasks, close, minimize, maximize, fullscreen, snap, desktop, send, overview, @"switch", @"switch-back", @"show-desktop", night, @"screens-off", lock, @"restart-shell", reload, logout, @"focus-next", menu, settings, screenshot, clipboard, volume, microphone, brightness, media, power, @"window-menu", @"resize-widget", restart, @"shut-down", stay, @"leave-anyway", saver, launch, layout, @"try-screen", @"keep-screen", @"undo-screen", @"catch-keys", magnify, sticky }, verb) orelse return false;
     if (overview.active()) switch (act) {
         .overview, .@"switch", .@"switch-back" => {},
         else => overview.close(),
@@ -82,9 +86,7 @@ pub fn tryRun(line: []const u8) bool {
         .files => {
             // Without Den Penthouse the system's own choice opens instead.
             var buf: [1024]u8 = undefined;
-            const cmd = S.cfg.s.apps_files;
-            const name = cmd[0 .. std.mem.indexOfScalar(u8, cmd, ' ') orelse cmd.len];
-            S.spawn(std.fmt.bufPrint(&buf, "command -v {s} >/dev/null || exec xdg-open \"$HOME\"; exec {s}", .{ name, cmd }) catch cmd);
+            S.spawn(conf.filesCommand(&buf, S.cfg.s.apps_files, "\"$HOME\""));
         },
         .terminal => S.spawn(terminal()),
         .tasks => {
@@ -129,9 +131,23 @@ pub fn tryRun(line: []const u8) bool {
         .lock => lock.ask(),
         .@"restart-shell" => main.restartShell(),
         .reload => main.reload(),
-        .logout => main.quit(),
+        .logout => leave.ask(.logout),
+        .restart => leave.ask(.restart),
+        .@"shut-down" => leave.ask(.@"shut-down"),
+        .stay, .@"leave-anyway" => leave.answer(act == .@"leave-anyway"),
+        .saver => input.saverOn(),
+        .layout => input.nextLayout(arg),
+        .@"try-screen" => trial.begin(arg, std.mem.trim(u8, line[@min(line.len, std.mem.indexOfScalarPos(u8, line, 0, '=') orelse line.len)..], "= ")),
+        .@"keep-screen", .@"undo-screen" => trial.end(act == .@"keep-screen"),
+        .@"catch-keys" => input.catchKeys(!eql(u8, arg, "off")),
+        .magnify => zoom.step(arg),
+        .sticky => {
+            const on = !S.cfg.s.keyboard_sticky;
+            conf.set("room.conf", "keyboard.sticky", if (on) "yes" else "no") catch {};
+            S.cfg.s.keyboard_sticky = on;
+        },
         // The rest is drawn by the shell.
-        .menu, .settings, .screenshot, .clipboard, .volume, .microphone, .brightness, .media, .power, .@"window-menu", .@"resize-widget" => {
+        .menu, .settings, .screenshot, .clipboard, .volume, .microphone, .brightness, .media, .power, .@"window-menu", .@"resize-widget", .launch => {
             var b: [300]u8 = undefined;
             if (act == .screenshot and eql(u8, arg, "window")) {
                 const v = f orelse return true;
@@ -170,7 +186,7 @@ fn showDesktop() void {
 /// The user's terminal, or the first one installed.
 fn terminal() []const u8 {
     if (S.cfg.s.apps_terminal.len > 0) return S.cfg.s.apps_terminal;
-    return "for t in foot konsole kitty alacritty gnome-terminal ptyxis xfce4-terminal x-terminal-emulator xterm; do command -v $t >/dev/null && exec $t; done";
+    return conf.any_terminal;
 }
 
 test "snap keys walk the quarters and back" {

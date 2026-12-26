@@ -117,9 +117,8 @@ pub fn open(x: *App) void {
     x.uses += 1;
     var b: [16]u8 = undefined;
     common.conf.set("used.conf", x.id, std.fmt.bufPrint(&b, "{d}", .{x.uses}) catch "1") catch {};
-    var cb: [2048]u8 = undefined;
-    const run = @import("run.zig");
-    if (x.term) run.spawn(std.fmt.bufPrint(&cb, "exec ${{TERMINAL:-x-terminal-emulator}} -e {s}", .{x.exec}) catch return) else run.spawn(std.fmt.bufPrint(&cb, "exec {s}", .{x.exec}) catch return);
+    var cb: [4096]u8 = undefined;
+    @import("run.zig").start(if (x.term) common.conf.inTerminal(&cb, look.cfg.s.apps_terminal, x.exec) else x.exec, x.name);
 }
 /// Finds the program a window belongs to.
 pub fn ofWindow(app: []const u8) ?*App {

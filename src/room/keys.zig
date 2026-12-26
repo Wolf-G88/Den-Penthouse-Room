@@ -48,6 +48,24 @@ pub fn combo(text: []const u8) ?struct { u32, u32 } {
     }
     return null;
 }
+/// Writes a combination the way `combo` reads it.
+pub fn write(w: *std.Io.Writer, mods: u32, sym: u32) !void {
+    var first = true;
+    for ([_]u32{ ctrl, logo, alt, shift }, [_][]const u8{ "Ctrl", "Meta", "Alt", "Shift" }) |m, n| if (mods & m != 0) {
+        try w.print("{s}{s}", .{ if (first) "" else "+", n });
+        first = false;
+    };
+    if (sym == 0) return;
+    if (!first) try w.writeByte('+');
+    var b: [64]u8 = undefined;
+    const n = c.xkb_keysym_get_name(sym, &b, b.len);
+    if (n <= 0) return error.NoName;
+    const name = b[0..@min(b.len - 1, @as(usize, @intCast(n)))];
+    if (name.len == 1) name[0] = std.ascii.toUpper(name[0]);
+    // "Print" and "Prior" are not what is written on the keys.
+    inline for (.{ .{ "Return", "Enter" }, .{ "Prior", "PageUp" }, .{ "Next", "PageDown" } }) |x| if (std.mem.eql(u8, name, x[0])) return w.writeAll(x[1]);
+    try w.writeAll(name);
+}
 fn is(a: []const u8, b: []const u8) bool {
     return std.ascii.eqlIgnoreCase(a, b);
 }
@@ -90,6 +108,17 @@ fn add(k: *Keys, text: []const u8, users: bool) void {
     }
 }
 
+test "a pressed combination reads back" {
+    const t = std.testing;
+    var b: [80]u8 = undefined;
+    for ([_][2]u32{ .{ logo | shift, 's' }, .{ ctrl | alt, c.XKB_KEY_Delete }, .{ 0, c.XKB_KEY_Print }, .{ logo, 0 }, .{ alt, c.XKB_KEY_Return }, .{ logo, c.XKB_KEY_plus }, .{ ctrl, c.XKB_KEY_Next } }) |x| {
+        var w = std.Io.Writer.fixed(&b);
+        try write(&w, x[0], x[1]);
+        const got = combo(w.buffered()).?;
+        try t.expectEqual(x[0], got[0]);
+        try t.expectEqual(x[1], got[1]);
+    }
+}
 test "shortcuts" {
     const t = std.testing;
     const e = combo("Meta+E").?;

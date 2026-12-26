@@ -15,6 +15,7 @@ install -Dm 644 pkg/den-room-settings.desktop "$r/usr/share/applications/den-roo
 install -Dm 644 pkg/denroom-mimeapps.list "$r/usr/share/applications/denroom-mimeapps.list"
 install -Dm 644 pkg/wolf-tech.jpg "$r/usr/share/den-room/wolf-tech.jpg"
 install -Dm 644 pkg/denroom-portals.conf "$r/usr/share/xdg-desktop-portal/denroom-portals.conf"
+install -Dm 644 pkg/90_den-room.gschema.override "$r/usr/share/glib-2.0/schemas/90_den-room.gschema.override"
 m=io.github.wolf_g88.denroom.metainfo.xml
 grep -q "version=\"$v\"" "pkg/$m" || { echo "add $v to the releases in pkg/$m"; exit 1; }
 install -Dm 644 "pkg/$m" "$r/usr/share/metainfo/$m"

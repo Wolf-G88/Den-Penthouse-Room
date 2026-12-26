@@ -17,6 +17,8 @@ pub const Place = enum { center, right };
 pub const Press = enum { nothing, @"screen-off", lock, sleep, hibernate, restart, @"shut-down", ask };
 /// How the AI usage widget shows its numbers.
 pub const Meters = enum { round, bars };
+pub const Saver = enum { stars, lines, clock, logo };
+pub const Look = enum { theme, light, dark };
 pub const Align = enum { left, center };
 
 /// Names map to the file by turning `_` into `.` once: `panel_size` is `panel.size`.
@@ -38,7 +40,7 @@ pub const Settings = struct {
     menu_icon_size: i32 = 24,
     menu_font_size: i32 = 13,
     panel_left: []const u8 = "menu desktops pins windows",
-    panel_right: []const u8 = "network sound battery clock bell showdesktop",
+    panel_right: []const u8 = "network sound battery layout clock bell showdesktop",
     /// What waits behind the small arrow instead.
     panel_hidden: []const u8 = "tray clipboard",
     panel_buttons: Buttons = .icons,
@@ -111,6 +113,19 @@ pub const Settings = struct {
     /// Where it stands. The lock itself is to the left of it.
     apps_lock_place: Place = .center,
     apps_xwayland: bool = true,
+    /// Minutes without a key or the mouse; 0 for never.
+    saver_after: i32 = 0,
+    saver_style: Saver = .stars,
+    lock_after: i32 = 0,
+    lock_sleep: bool = false,
+    /// Percent left when a message comes; 0 for none.
+    battery_low: i32 = 15,
+    /// How programs made for GNOME look: like the theme here, or always so.
+    apps_look: Look = .theme,
+    /// Bigger picture around the mouse, in percent.
+    zoom_size: i32 = 200,
+    /// Shift, Ctrl, Alt and the Windows key wait for the next key.
+    keyboard_sticky: bool = false,
 
     /// The full name of the picture behind the lock, if it is there.
     pub fn lockPicture(s: *const Settings, a: std.mem.Allocator) ?[]const u8 {
@@ -147,6 +162,10 @@ const limits = .{
     .cursor_size = .{ 12, 128 },
     .screen_off = .{ 0, 1440 },
     .ai_every = .{ 5, 240 },
+    .saver_after = .{ 0, 1440 },
+    .lock_after = .{ 0, 1440 },
+    .battery_low = .{ 0, 90 },
+    .zoom_size = .{ 125, 1000 },
 };
 
 pub const Config = struct {
@@ -370,4 +389,28 @@ test "every setting has a file name and sane default" {
     defer c.deinit();
     inline for (std.meta.fields(Settings)) |f| try std.testing.expect((comptime keyName(f.name)).len == f.name.len);
     try std.testing.expectEqual(@as(?i32, 20 * 60), clock(c.s.night_from));
+}
+
+/// The first terminal that is installed, with the word some of them want in
+/// front of a command.
+const terminals = "foot konsole kitty alacritty gnome-terminal ptyxis xfce4-terminal x-terminal-emulator xterm";
+const none_there = "gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.Notify 'Den Penthouse Room' 'uint32 0' 'utilities-terminal' 'No terminal is installed' 'Install one, such as foot or konsole. It can be chosen in Settings, Default programs.' '@as []' '@a{sv} {}' 'int32 0' >/dev/null";
+pub const any_terminal = "for t in " ++ terminals ++ "; do command -v $t >/dev/null && exec $t; done; " ++ none_there;
+/// Runs a command in the terminal the user chose, or in the first one.
+pub fn inTerminal(b: []u8, own: []const u8, cmd: []const u8) []const u8 {
+    if (own.len > 0) return std.fmt.bufPrint(b, "exec {s} -e {s}", .{ own, cmd }) catch cmd;
+    return std.fmt.bufPrint(b, "for t in $TERMINAL {s}; do command -v $t >/dev/null || continue; case $t in gnome-terminal|ptyxis) exec $t -- {s};; *) exec $t -e {s};; esac; done; {s}", .{ terminals, cmd, cmd, none_there }) catch cmd;
+}
+/// Opens a folder, given as the shell reads it. Without the program chosen
+/// for that another file manager does it, and without any the user is told.
+/// Not xdg-open: with no file manager it hands folders to the browser.
+pub fn filesCommand(b: []u8, cmd: []const u8, dir: []const u8) []const u8 {
+    const name = cmd[0 .. std.mem.indexOfScalar(u8, cmd, ' ') orelse cmd.len];
+    return std.fmt.bufPrint(b,
+        \\d={s}
+        \\command -v {s} >/dev/null && exec {s} "$d"
+        \\[ "$d" = trash: ] && d=trash:///
+        \\for f in nautilus dolphin thunar nemo pcmanfm-qt pcmanfm caja; do command -v $f >/dev/null && exec $f "$d"; done
+        \\exec gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.Notify 'Den Penthouse Room' 'uint32 0' 'system-file-manager' 'No file manager is installed' 'Den Penthouse is made for this desktop: github.com/Wolf-G88/Den-Penthouse. Any other one works too, and can be chosen in Settings, Default programs.' '@as []' '@a{{sv}} {{}}' 'int32 0'
+    , .{ dir, if (name.len > 0) name else "penthouse", if (cmd.len > 0) cmd else "penthouse" }) catch cmd;
 }

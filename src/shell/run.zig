@@ -19,6 +19,48 @@ pub fn spawn(cmd: []const u8) void {
     if (std.c.fork() != 0) std.c._exit(0);
     exec(z);
 }
+/// Starts a program for the user, who is told when there is no such program
+/// or it stops straight away. `name` is what to call it; empty for its own.
+pub fn start(cmd: []const u8, name: []const u8) void {
+    var ar = std.heap.ArenaAllocator.init(gpa);
+    defer ar.deinit();
+    const a = ar.allocator();
+    // Looked after for three seconds; it lives on by itself.
+    const script =
+        \\setsid sh -c {s} >&2 </dev/null &
+        \\p=$!
+        \\for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+        \\  sleep 0.25
+        \\  kill -0 $p 2>/dev/null || {{ wait $p; echo $?; exit; }}
+        \\done
+    ;
+    const t = std.fmt.allocPrint(gpa, "{s}", .{if (name.len > 0) name else cmd}) catch return;
+    if (labels.items.len > 200) return spawn(cmd);
+    labels.append(gpa, t) catch return;
+    // The program itself takes the place of the shell when it can.
+    const one = std.mem.indexOfAny(u8, cmd, ";&|\n(){}") == null and !std.mem.startsWith(u8, cmd, "exec ") and std.mem.indexOfScalar(u8, cmd[0 .. std.mem.indexOfScalar(u8, cmd, ' ') orelse cmd.len], '=') == null;
+    const line = if (one) std.fmt.allocPrint(a, "exec {s}", .{cmd}) catch return else cmd;
+    ask(std.fmt.allocPrint(a, script, .{quote(a, line)}) catch return, "", @intFromPtr(t.ptr), onStarted);
+}
+var labels: std.ArrayList([]const u8) = .empty;
+fn onStarted(out: []const u8, id: usize) void {
+    const i = for (labels.items, 0..) |x, i| {
+        if (@intFromPtr(x.ptr) == id) break i;
+    } else return;
+    const name = labels.swapRemove(i);
+    defer gpa.free(name);
+    const code = std.fmt.parseInt(i32, std.mem.trim(u8, out, " \n"), 10) catch return;
+    const say = @import("notify.zig").say;
+    var b: [300]u8 = undefined;
+    const n = name[0..@min(name.len, 120)];
+    switch (code) {
+        127 => say("dialog-error", std.fmt.bufPrint(&b, "\"{s}\" was not found", .{n}) catch "", "No program with that name is installed.", ""),
+        126 => say("dialog-error", std.fmt.bufPrint(&b, "\"{s}\" could not be started", .{n}) catch "", "The system does not allow it to run.", ""),
+        // It crashed. Ended by the user or the system (15, 9) is no news.
+        129...136, 138, 139 => say("dialog-error", std.fmt.bufPrint(&b, "\"{s}\" stopped right after it started", .{n}) catch "", "It crashed. Starting it from a terminal may say why.", ""),
+        else => {},
+    }
+}
 fn exec(z: [*:0]const u8) noreturn {
     const dfl: posix.Sigaction = .{ .handler = .{ .handler = posix.SIG.DFL }, .mask = posix.sigemptyset(), .flags = 0 };
     posix.sigaction(posix.SIG.PIPE, &dfl, null);

@@ -32,7 +32,7 @@ pub const Theme = struct {
 pub const Named = struct { name: []const u8, about: []const u8, text: []const u8 };
 pub const built_in = [_]Named{
     .{ .name = "wolf", .about = "Sky blue, deep blue, crimson, charcoal", .text = "" },
-    .{ .name = "charcoal", .about = "Quiet greys with a sky blue accent", .text =
+    .{ .name = "charcoal", .about = "Quiet grays with a sky blue accent", .text =
     \\panel = #23272f
     \\surface = #2b3039
     \\raised = #3a414d
@@ -105,12 +105,12 @@ pub fn parse(text: []const u8, why: *std.ArrayList(u8)) ?Theme {
         if (std.mem.eql(u8, l.key, "about") or std.mem.eql(u8, l.key, "author")) continue;
         inline for (std.meta.fields(Theme)) |f| if (std.mem.eql(u8, l.key, comptime conf.keyName(f.name))) {
             @field(t, f.name) = color(l.value) orelse {
-                why.print(gpa, "line {d}: \"{s}\" is not a colour like #5bb8f0", .{ n, l.value }) catch {};
+                why.print(gpa, "line {d}: \"{s}\" is not a color like #5bb8f0", .{ n, l.value }) catch {};
                 return null;
             };
             continue :outer;
         };
-        why.print(gpa, "line {d}: there is no colour called \"{s}\"", .{ n, l.key }) catch {};
+        why.print(gpa, "line {d}: there is no color called \"{s}\"", .{ n, l.key }) catch {};
         return null;
     }
     inline for (pairs) |p| {

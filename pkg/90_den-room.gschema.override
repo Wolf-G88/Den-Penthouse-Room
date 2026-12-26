@@ -1,0 +1,9 @@
+# How programs made with GTK start out on this desktop, and only here: other
+# desktops on the same computer keep their own. Den Penthouse Room is dark and
+# has all three window buttons.
+[org.gnome.desktop.wm.preferences:DenRoom]
+button-layout='appmenu:minimize,maximize,close'
+
+[org.gnome.desktop.interface:DenRoom]
+color-scheme='prefer-dark'
+gtk-theme='Adwaita-dark'

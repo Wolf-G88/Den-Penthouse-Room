@@ -49,7 +49,7 @@ pub fn stamp(b: []u8) []const u8 {
 }
 /// Makes a folder and those above it. The standard library's own version never
 /// ends where nothing can be made, such as in /proc.
-fn makeAll(dir: []const u8) !void {
+pub fn makeAll(dir: []const u8) !void {
     var i: usize = 1;
     while (i <= dir.len) : (i += 1) {
         if (i < dir.len and dir[i] != '/') continue;
@@ -131,7 +131,7 @@ pub const Line = struct {
         l.at = 0;
         l.all = false;
     }
-    fn put(l: *Line, s: []const u8) void {
+    pub fn put(l: *Line, s: []const u8) void {
         l.wipe();
         l.t.insertSlice(gpa, l.at, s) catch return;
         l.at += s.len;
@@ -151,6 +151,20 @@ pub const Line = struct {
             if (i == l.t.items.len or l.t.items[i] & 0xc0 != 0x80) break;
         }
         return i;
+    }
+    /// The text with its cursor, inside a frame that is already there.
+    pub fn draw(l: *const Line, p: *Paint, r: gfx.Rect, fs: i32, hint: []const u8) void {
+        const th = &look.th;
+        const was = p.cv.push(p.r(r.inset(2)));
+        defer p.cv.clip = was;
+        const t = l.t.items;
+        const upto = p.width(t[0..l.at], fs, false);
+        const x = r.x + 10 - if (l.all) 0 else @max(0, upto - (r.w - 24));
+        const marked = if (l.all) t[0 .. t.len - l.tail] else "";
+        if (marked.len > 0) p.fill(.{ .x = x - 2, .y = r.y + 5, .w = p.width(marked, fs, false) + 4, .h = r.h - 10 }, th.accent_deep);
+        const w = p.text(.{ .x = x, .y = r.y, .w = 8000, .h = r.h }, marked, fs, th.accent_text, .{});
+        _ = p.text(.{ .x = x + w, .y = r.y, .w = 8000, .h = r.h }, if (t.len > 0) t[marked.len..] else hint, fs, if (t.len > 0) th.text else th.dim, .{});
+        if (!l.all) p.fill(.{ .x = x + upto, .y = r.y + 7, .w = 2, .h = r.h - 14 }, th.accent);
     }
     /// Whether the text changed.
     pub fn key(l: *Line, k: wl.Key) bool {

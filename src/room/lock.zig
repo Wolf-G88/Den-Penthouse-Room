@@ -14,6 +14,8 @@ var links = struct { new: c.wl_listener = zl, surface: c.wl_listener = zl, unloc
 var cur: ?*c.wlr_session_lock_v1 = null;
 var cover: ?*c.wlr_scene_rect = null;
 var again: *c.wl_event_source = undefined;
+/// Told once the screen is covered.
+pub var on_locked: ?*const fn () void = null;
 
 const Surf = struct {
     s: *c.wlr_session_lock_surface_v1,
@@ -114,6 +116,8 @@ fn onNew(_: *@TypeOf(links), d: ?*anyopaque) void {
     c.wlr_seat_keyboard_notify_clear_focus(S.seat);
     c.wlr_seat_pointer_notify_clear_focus(S.seat);
     c.wlr_session_lock_v1_send_locked(k);
+    input.saverOff();
+    if (on_locked) |f| f();
 }
 fn onSurface(_: *@TypeOf(links), d: ?*anyopaque) void {
     const s: *c.wlr_session_lock_surface_v1 = @ptrCast(@alignCast(d));

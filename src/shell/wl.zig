@@ -791,11 +791,13 @@ fn onMotion(_: ?*anyopaque, _: ?*c.wl_pointer, _: u32, x: c.wl_fixed_t, y: c.wl_
     mouse_y = @as(f32, @floatCast(c.wl_fixed_to_double(y))) / s.o.zoom;
     s.moved(mouse_x, mouse_y);
 }
+var press_serial: u32 = 0;
 fn onButton(_: ?*anyopaque, _: ?*c.wl_pointer, serial: u32, _: u32, b: u32, st: u32) callconv(.c) void {
     last_serial = serial;
     const s = held orelse hover orelse return;
     if (st == c.WL_POINTER_BUTTON_STATE_PRESSED) {
         held = s;
+        press_serial = serial;
         s.pressed(b, mouse_x, mouse_y);
     } else {
         held = null;
@@ -806,6 +808,41 @@ fn onAxis(_: ?*anyopaque, _: ?*c.wl_pointer, _: u32, axis: u32, v: c.wl_fixed_t)
     if (axis != c.WL_POINTER_AXIS_VERTICAL_SCROLL) return;
     const s = hover orelse return;
     if (s.o.do.wheel) |f| f(s, @floatCast(c.wl_fixed_to_double(v)));
+}
+
+// Dragging files out
+
+var data_devices: ?*c.wl_data_device_manager = null;
+var data_dev: ?*c.wl_data_device = null;
+var carried: []const u8 = "";
+const drag_forms = [_][:0]const u8{ "text/uri-list", "text/plain;charset=utf-8", "text/plain" };
+const drag_l: c.wl_data_source_listener = .{ .target = onTarget, .send = onDragSend, .cancelled = onDragOver, .dnd_drop_performed = onDropped, .dnd_finished = onDragOver, .action = onDragAction };
+fn onTarget(_: ?*anyopaque, _: ?*c.wl_data_source, _: [*c]const u8) callconv(.c) void {}
+fn onDropped(_: ?*anyopaque, _: ?*c.wl_data_source) callconv(.c) void {}
+fn onDragAction(_: ?*anyopaque, _: ?*c.wl_data_source, _: u32) callconv(.c) void {}
+fn onDragOver(_: ?*anyopaque, s: ?*c.wl_data_source) callconv(.c) void {
+    c.wl_data_source_destroy(s);
+}
+fn onDragSend(_: ?*anyopaque, _: ?*c.wl_data_source, _: [*c]const u8, fd: i32) callconv(.c) void {
+    defer posix.close(fd);
+    // A list of names fits a pipe, so this never waits for the reader.
+    _ = posix.write(fd, carried[0..@min(carried.len, 60000)]) catch 0;
+}
+/// Lets go of the pressed surface and hands the list of files to whatever
+/// the mouse is over from now on.
+pub fn dragFiles(uris: []const u8) bool {
+    const s = held orelse return false;
+    const m = data_devices orelse return false;
+    if (data_dev == null) data_dev = c.wl_data_device_manager_get_data_device(m, seat orelse return false);
+    const src = c.wl_data_device_manager_create_data_source(m) orelse return false;
+    if (carried.len > 0) gpa.free(carried);
+    carried = gpa.dupe(u8, uris) catch "";
+    _ = c.wl_data_source_add_listener(src, &drag_l, null);
+    for (drag_forms) |f| c.wl_data_source_offer(src, f);
+    if (c.wl_data_device_manager_get_version(m) >= 3) c.wl_data_source_set_actions(src, c.WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY | c.WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE);
+    c.wl_data_device_start_drag(data_dev, src, s.wl, null, press_serial);
+    held = null;
+    return true;
 }
 
 // Keyboard
@@ -855,18 +892,23 @@ pub fn repeat() void {
     repeat_at = std.time.milliTimestamp() + @max(1, @divTrunc(1000, @max(1, rate)));
     send(rep_code);
 }
+/// Which of these are held down, as far as we were told.
+pub fn modsNow() Mods {
+    const st = kstate orelse return .{};
+    const on = struct {
+        fn on(x: *c.xkb_state, name: [*:0]const u8) bool {
+            return c.xkb_state_mod_name_is_active(x, name, c.XKB_STATE_MODS_EFFECTIVE) > 0;
+        }
+    }.on;
+    return .{ .shift = on(st, c.XKB_MOD_NAME_SHIFT), .ctrl = on(st, c.XKB_MOD_NAME_CTRL), .alt = on(st, c.XKB_MOD_NAME_ALT) };
+}
 fn send(code: u32) void {
     const st = kstate orelse return;
     const s = focus orelse return;
     const f = s.o.do.key orelse return;
     var b: [16]u8 = undefined;
     const n = c.xkb_state_key_get_utf8(st, code + 8, &b, b.len);
-    const on = struct {
-        fn on(x: *c.xkb_state, name: [*:0]const u8) bool {
-            return c.xkb_state_mod_name_is_active(x, name, c.XKB_STATE_MODS_EFFECTIVE) > 0;
-        }
-    }.on;
-    const mods: Mods = .{ .shift = on(st, c.XKB_MOD_NAME_SHIFT), .ctrl = on(st, c.XKB_MOD_NAME_CTRL), .alt = on(st, c.XKB_MOD_NAME_ALT) };
+    const mods = modsNow();
     var t: []const u8 = b[0..@intCast(std.math.clamp(n, 0, 15))];
     if (t.len > 0 and (t[0] < 32 or t[0] == 127)) t = "";
     f(s, .{ .sym = c.xkb_state_key_get_one_sym(st, code + 8), .text = t, .mods = mods });
@@ -925,7 +967,7 @@ fn onGlobal(_: ?*anyopaque, r: ?*c.wl_registry, id: u32, iface: [*c]const u8, ve
     if (eq(u8, n, "wl_compositor")) compositor = bind(c.wl_compositor, r, id, &c.wl_compositor_interface, @min(ver, 5)) else if (eq(u8, n, "wl_shm")) shm = bind(c.wl_shm, r, id, &c.wl_shm_interface, 1) else if (eq(u8, n, "zwlr_layer_shell_v1")) layer_shell = bind(c.zwlr_layer_shell_v1, r, id, &c.zwlr_layer_shell_v1_interface, @min(ver, 4)) else if (eq(u8, n, "xdg_wm_base")) {
         wm = bind(c.xdg_wm_base, r, id, &c.xdg_wm_base_interface, @min(ver, 5));
         _ = c.xdg_wm_base_add_listener(wm, &wm_listener, null);
-    } else if (eq(u8, n, "zxdg_decoration_manager_v1")) deco = bind(c.zxdg_decoration_manager_v1, r, id, &c.zxdg_decoration_manager_v1_interface, 1) else if (eq(u8, n, "wp_viewporter")) viewporter = bind(c.wp_viewporter, r, id, &c.wp_viewporter_interface, 1) else if (eq(u8, n, "wp_fractional_scale_manager_v1")) fractional = bind(c.wp_fractional_scale_manager_v1, r, id, &c.wp_fractional_scale_manager_v1_interface, 1) else if (eq(u8, n, "wp_cursor_shape_manager_v1")) shapes = bind(c.wp_cursor_shape_manager_v1, r, id, &c.wp_cursor_shape_manager_v1_interface, 1) else if (eq(u8, n, "zwlr_screencopy_manager_v1")) screencopy = bind(c.zwlr_screencopy_manager_v1, r, id, &c.zwlr_screencopy_manager_v1_interface, @min(ver, 1)) else if (eq(u8, n, "zwlr_data_control_manager_v1")) data_control = bind(c.zwlr_data_control_manager_v1, r, id, &c.zwlr_data_control_manager_v1_interface, 1) else if (eq(u8, n, "wl_seat") and seat == null) {
+    } else if (eq(u8, n, "zxdg_decoration_manager_v1")) deco = bind(c.zxdg_decoration_manager_v1, r, id, &c.zxdg_decoration_manager_v1_interface, 1) else if (eq(u8, n, "wp_viewporter")) viewporter = bind(c.wp_viewporter, r, id, &c.wp_viewporter_interface, 1) else if (eq(u8, n, "wp_fractional_scale_manager_v1")) fractional = bind(c.wp_fractional_scale_manager_v1, r, id, &c.wp_fractional_scale_manager_v1_interface, 1) else if (eq(u8, n, "wp_cursor_shape_manager_v1")) shapes = bind(c.wp_cursor_shape_manager_v1, r, id, &c.wp_cursor_shape_manager_v1_interface, 1) else if (eq(u8, n, "zwlr_screencopy_manager_v1")) screencopy = bind(c.zwlr_screencopy_manager_v1, r, id, &c.zwlr_screencopy_manager_v1_interface, @min(ver, 1)) else if (eq(u8, n, "zwlr_data_control_manager_v1")) data_control = bind(c.zwlr_data_control_manager_v1, r, id, &c.zwlr_data_control_manager_v1_interface, 1) else if (eq(u8, n, "wl_data_device_manager")) data_devices = bind(c.wl_data_device_manager, r, id, &c.wl_data_device_manager_interface, @min(ver, 3)) else if (eq(u8, n, "wl_seat") and seat == null) {
         seat = bind(c.wl_seat, r, id, &c.wl_seat_interface, @min(ver, 7));
     } else if (eq(u8, n, "wl_output")) {
         const o = gpa.create(Out) catch return;

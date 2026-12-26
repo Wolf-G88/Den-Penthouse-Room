@@ -209,6 +209,7 @@ fn start() !void {
     startShell();
     watchConfig();
     @import("power.zig").init();
+    @import("sleep.zig").init();
     // So that programs started by D-Bus open here. Starts nothing.
     S.spawn("command -v dbus-update-activation-environment >/dev/null && dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE DEN_ROOM_SOCKET 2>/dev/null");
     if (!conf.safe_mode) for (S.cfg.start.items) |cmd| S.spawn(cmd);

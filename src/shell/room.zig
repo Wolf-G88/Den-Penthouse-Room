@@ -4,7 +4,7 @@ const posix = std.posix;
 const gpa = std.heap.c_allocator;
 
 pub const Window = struct { id: u32, desk: u32, focused: bool, minimized: bool, urgent: bool, max: bool, above: bool, whole: bool, app: []const u8, title: []const u8 };
-pub const Screen = struct { name: []const u8, x: i32, y: i32, w: i32, h: i32, scale: f32, turn: u32, hz: i32, night: bool, modes: []const []const u8 };
+pub const Screen = struct { name: []const u8, x: i32, y: i32, w: i32, h: i32, scale: f32, turn: u32, hz: i32, night: bool, modes: []const []const u8, vrr: bool = false, twin: bool = false, off: bool = false };
 pub const State = struct {
     arena: std.heap.ArenaAllocator,
     desk: u32 = 1,
@@ -14,6 +14,9 @@ pub const State = struct {
     windows: std.ArrayList(Window) = .empty,
     screens: std.ArrayList(Screen) = .empty,
     problems: std.ArrayList([]const u8) = .empty,
+    /// The keyboard layouts and which is in use, from 1; 0 with only one.
+    layout: u32 = 0,
+    layouts: []const u8 = "",
 };
 pub var st: State = .{ .arena = .init(gpa) };
 pub var fd: i32 = -1;
@@ -89,13 +92,18 @@ fn line(l: []const u8) void {
         s.night = std.mem.eql(u8, it.next() orelse "", "on");
     } else if (std.mem.eql(u8, k, "restarts")) {
         s.restarts = int(u32, it.next());
+    } else if (std.mem.eql(u8, k, "layout")) {
+        s.layout = int(u32, it.next());
+        s.layouts = a.dupe(u8, it.next() orelse "") catch return;
     } else if (std.mem.eql(u8, k, "problem")) {
         s.problems.append(a, a.dupe(u8, l[8..]) catch return) catch {};
     } else if (std.mem.eql(u8, k, "screen")) {
         var o: Screen = .{ .name = a.dupe(u8, it.next() orelse "") catch return, .x = int(i32, it.next()), .y = int(i32, it.next()), .w = int(i32, it.next()), .h = int(i32, it.next()), .scale = std.fmt.parseFloat(f32, it.next() orelse "1") catch 1, .turn = int(u32, it.next()), .hz = int(i32, it.next()), .night = false, .modes = &.{} };
         o.night = std.mem.eql(u8, it.next() orelse "", "night");
         var m: std.ArrayList([]const u8) = .empty;
-        while (it.next()) |x| m.append(a, a.dupe(u8, x) catch return) catch {};
+        while (it.next()) |x| {
+            if (std.mem.eql(u8, x, "vrr")) o.vrr = true else if (std.mem.eql(u8, x, "twin")) o.twin = true else if (std.mem.eql(u8, x, "off")) o.off = true else m.append(a, a.dupe(u8, x) catch return) catch {};
+        }
         o.modes = m.items;
         s.screens.append(a, o) catch {};
     } else if (std.mem.eql(u8, k, "window")) {

@@ -33,7 +33,7 @@ var order_read = false;
 /// The program behind the browser pin, found once when starting.
 var browser_name: []const u8 = "";
 pub fn init() void {
-    run.ask("d=$(xdg-settings get default-web-browser 2>/dev/null); [ -n \"$d\" ] && echo \"${d%.desktop}\" && exit; b=$(readlink -f \"$(command -v x-www-browser)\") && basename \"$b\" && exit; for b in firefox firefox-esr google-chrome chromium brave-browser falkon; do command -v $b >/dev/null && echo $b && exit; done", "", 0, onBrowser);
+    run.ask("d=$(xdg-mime query default x-scheme-handler/https 2>/dev/null); [ -n \"$d\" ] || d=$(xdg-settings get default-web-browser 2>/dev/null); [ -n \"$d\" ] && echo \"${d%.desktop}\" && exit; b=$(readlink -f \"$(command -v x-www-browser)\") && basename \"$b\" && exit; for b in firefox firefox-esr google-chrome chromium brave-browser falkon; do command -v $b >/dev/null && echo $b && exit; done", "", 0, onBrowser);
 }
 fn onBrowser(s: []const u8, _: usize) void {
     browser_name = gpa.dupe(u8, std.mem.trim(u8, s, " \n")) catch "";
