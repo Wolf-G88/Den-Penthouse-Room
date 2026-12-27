@@ -50,6 +50,40 @@ Provides:
   - den-room
   - den-room-shell
 Releases:
+- version: 0.1.22
+  type: stable
+  unix-timestamp: 1798243200
+  description:
+    C: >-
+      <p>On a PC with two graphics cards, programs that ask for the stronger one, such as Steam, are started on it.</p>
+- version: 0.1.21
+  type: stable
+  unix-timestamp: 1798243200
+  description:
+    C: >-
+      <p>Programs that bring an older Qt of their own, such as the SteamVR window, no longer crash when they start.</p>
+- version: 0.1.20
+  type: stable
+  unix-timestamp: 1798243200
+  description:
+    C: >-
+      <p>Programs such as one for a VR headset can show each open window on its own, live, after you allow it. A red sign
+      on the panel shows while a program controls the mouse and keyboard, and stops it.</p>
+- version: 0.1.19
+  type: stable
+  unix-timestamp: 1798243200
+  description:
+    C: >-
+      <p>Programs such as one for a VR headset can show the screen and use the mouse and keyboard, after you allow it. Screen
+      sharing works with portal settings of your own, and asks which screen when there are several.</p>
+- version: 0.1.18
+  type: stable
+  unix-timestamp: 1798243200
+  description:
+    C: >-
+      <p>A widget shows how much of your AI plans you have used. Every item on the panel has its own right-click menu. New
+      settings pages for startup programs, default programs, shortcuts, keyboard layouts and accessibility, a screensaver,
+      and a question before unsaved work is lost.</p>
 - version: 0.1.17
   type: stable
   unix-timestamp: 1798156800
