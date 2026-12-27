@@ -38,6 +38,11 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.22" date="2026-12-26">
+      <description>
+        <p>On a PC with two graphics cards, programs that ask for the stronger one, such as Steam, are started on it.</p>
+      </description>
+    </release>
     <release version="0.1.21" date="2026-12-26">
       <description>
         <p>Programs that bring an older Qt of their own, such as the SteamVR window, no longer crash when they start.</p>

@@ -1,3 +1,12 @@
+den-penthouse-room (0.1.22) unstable; urgency=low
+
+  * On a PC with two graphics cards, programs whose start entry asks for the
+    stronger one, such as Steam, are started on it: from the start menu, the
+    panel, the desktop, shortcuts and at login. Nothing changes with one card,
+    or where you have set DRI_PRIME or __NV_PRIME_RENDER_OFFLOAD yourself.
+
+ -- Wolf Tech <Wolf-G88@users.noreply.github.com>  Sat, 26 Dec 2026 18:15:00 -0600
+
 den-penthouse-room (0.1.21) unstable; urgency=low
 
   * Programs that bring an older Qt of their own, such as the SteamVR window,
