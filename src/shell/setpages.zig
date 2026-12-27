@@ -538,7 +538,7 @@ fn addAuto(i: usize) void {
     if (i < l.len) set.addStart("", l[i].exec);
 }
 fn tryStart(i: usize) void {
-    if (i < look.cfg.start.items.len) run.start(look.cfg.start.items[i], "");
+    if (i < look.cfg.start.items.len) run.startOn(look.cfg.start.items[i], "", apps.strong(look.cfg.start.items[i]));
 }
 pub fn startup() void {
     set.heading("Started at login");

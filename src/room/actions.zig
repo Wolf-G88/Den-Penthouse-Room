@@ -73,7 +73,7 @@ pub fn tryRun(line: []const u8) bool {
     if (eql(u8, verb, "run")) {
         const cmd = std.mem.trim(u8, line[@min(line.len, std.mem.indexOf(u8, line, "run").? + 3)..], " ");
         if (cmd.len == 0) return false;
-        S.spawn(cmd);
+        S.spawnOwn(cmd);
         return true;
     }
     const act = std.meta.stringToEnum(enum { files, terminal, tasks, close, minimize, maximize, fullscreen, snap, desktop, send, overview, @"switch", @"switch-back", @"show-desktop", night, @"screens-off", lock, @"restart-shell", reload, logout, @"focus-next", menu, settings, screenshot, clipboard, volume, microphone, brightness, media, power, @"window-menu", @"resize-widget", restart, @"shut-down", stay, @"leave-anyway", saver, launch, layout, @"try-screen", @"keep-screen", @"undo-screen", @"catch-keys", magnify, sticky, @"settings-page" }, verb) orelse return false;

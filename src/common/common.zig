@@ -6,6 +6,7 @@ pub const text = @import("text.zig");
 pub const dbus = @import("dbus.zig");
 pub const supply = @import("supply.zig");
 pub const corners = @import("corners.zig");
+pub const gpu = @import("gpu.zig");
 test {
     @import("std").testing.refAllDecls(@This());
 }

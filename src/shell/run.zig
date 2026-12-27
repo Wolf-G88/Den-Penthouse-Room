@@ -2,6 +2,7 @@
 const std = @import("std");
 const posix = std.posix;
 const gpa = std.heap.c_allocator;
+const gpu = @import("common").gpu;
 
 pub const Job = struct { fd: i32, pid: i32, out: std.ArrayList(u8) = .empty, ctx: usize, done: *const fn ([]const u8, usize) void };
 pub var jobs: std.ArrayList(*Job) = .empty;
@@ -22,6 +23,10 @@ pub fn spawn(cmd: []const u8) void {
 /// Starts a program for the user, who is told when there is no such program
 /// or it stops straight away. `name` is what to call it; empty for its own.
 pub fn start(cmd: []const u8, name: []const u8) void {
+    startOn(cmd, name, false);
+}
+/// The same, on the stronger graphics card when `strong`.
+pub fn startOn(cmd: []const u8, name: []const u8, strong: bool) void {
     var ar = std.heap.ArenaAllocator.init(gpa);
     defer ar.deinit();
     const a = ar.allocator();
@@ -35,12 +40,13 @@ pub fn start(cmd: []const u8, name: []const u8) void {
         \\done
     ;
     const t = std.fmt.allocPrint(gpa, "{s}", .{if (name.len > 0) name else cmd}) catch return;
-    if (labels.items.len > 200) return spawn(cmd);
+    if (labels.items.len > 200) return spawn(if (strong) gpu.on(a, cmd) else cmd);
     labels.append(gpa, t) catch return;
     // The program itself takes the place of the shell when it can.
     const one = std.mem.indexOfAny(u8, cmd, ";&|\n(){}") == null and !std.mem.startsWith(u8, cmd, "exec ") and std.mem.indexOfScalar(u8, cmd[0 .. std.mem.indexOfScalar(u8, cmd, ' ') orelse cmd.len], '=') == null;
     const line = if (one) std.fmt.allocPrint(a, "exec {s}", .{cmd}) catch return else cmd;
-    ask(std.fmt.allocPrint(a, script, .{quote(a, line)}) catch return, "", @intFromPtr(t.ptr), onStarted);
+    const all = std.fmt.allocPrint(a, script, .{quote(a, line)}) catch return;
+    ask(if (strong) gpu.on(a, all) else all, "", @intFromPtr(t.ptr), onStarted);
 }
 var labels: std.ArrayList([]const u8) = .empty;
 fn onStarted(out: []const u8, id: usize) void {
@@ -61,7 +67,7 @@ fn onStarted(out: []const u8, id: usize) void {
         else => {},
     }
 }
-fn exec(z: [*:0]const u8) noreturn {
+pub fn exec(z: [*:0]const u8) noreturn {
     const dfl: posix.Sigaction = .{ .handler = .{ .handler = posix.SIG.DFL }, .mask = posix.sigemptyset(), .flags = 0 };
     posix.sigaction(posix.SIG.PIPE, &dfl, null);
     const argv = [_:null]?[*:0]const u8{ "/bin/sh", "-c", z };

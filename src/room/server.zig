@@ -92,6 +92,17 @@ pub fn rgba(col: u32, a: f32) [4]f32 {
 pub fn spawn(cmd: []const u8) void {
     _ = spawnPid(cmd, true);
 }
+/// A command from the settings. With two graphics cards the shell looks up
+/// whether that program asks for the stronger one.
+pub fn spawnOwn(cmd: []const u8) void {
+    var b: [200]u8 = undefined;
+    if (@import("common").gpu.words(&b).len == 0) return spawn(cmd);
+    const q = std.mem.replaceOwned(u8, gpa, cmd, "'", "'\\''") catch return spawn(cmd);
+    defer gpa.free(q);
+    const z = std.fmt.allocPrint(gpa, "exec {s} start '{s}'", .{ std.posix.getenv("DEN_ROOM_SHELL") orelse "den-room-shell", q }) catch return spawn(cmd);
+    defer gpa.free(z);
+    spawn(z);
+}
 pub fn spawnPid(cmd: []const u8, detach: bool) i32 {
     const z = gpa.dupeZ(u8, cmd) catch return -1;
     defer gpa.free(z);

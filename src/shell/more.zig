@@ -352,7 +352,7 @@ fn openIt(_: usize) void {
     panel.openPin(key);
 }
 fn openExtra(i: usize) void {
-    if (i < extra.len) run.spawn(extra[i].exec);
+    if (i < extra.len) extra[i].open();
 }
 const folders = [_][]const u8{ "Home", "Desktop", "Downloads", "Documents", "Pictures", "Music", "Videos" };
 fn folder(i: usize) []const u8 {

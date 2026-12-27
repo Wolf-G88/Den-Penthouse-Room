@@ -260,7 +260,7 @@ fn onDo(line: []const u8) void {
     if (eql(u8, verb, "keep-screen")) card.screen(std.fmt.parseInt(i64, rest, 10) catch 0);
     if (eql(u8, verb, "hung")) card.stuck(std.fmt.parseInt(u32, rest, 10) catch return);
     if (eql(u8, verb, "share-windows")) card.windows(rest);
-    if (eql(u8, verb, "launch")) run.start(rest, "");
+    if (eql(u8, verb, "launch")) run.startOn(rest, "", @import("apps.zig").strong(rest));
     if (eql(u8, verb, "window-menu")) @import("more.zig").window(std.fmt.parseInt(u32, rest, 10) catch return, room.at_x, room.at_y, false);
 }
 fn minute(_: usize) void {
@@ -307,6 +307,12 @@ pub fn main() !u8 {
         n[2] = std.math.clamp(n[2], 1, 4);
         try @import("words.zig").write(args[2], n);
         return 0;
+    }
+    // A command of the user's own, at login or behind a shortcut. The window
+    // manager does not know the installed programs; this does.
+    if (args.len == 3 and std.mem.eql(u8, args[1], "start")) {
+        const cmd = if (@import("apps.zig").strong(args[2])) common.gpu.on(gpa, args[2]) else args[2];
+        run.exec(try gpa.dupeZ(u8, cmd));
     }
     if (args.len == 2 and std.mem.eql(u8, args[1], "choose-screen")) return remote.chooser();
     var page: []const u8 = "";

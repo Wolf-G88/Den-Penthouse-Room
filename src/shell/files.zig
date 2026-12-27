@@ -252,11 +252,20 @@ fn startWith(i: usize) void {
         \\unset IFS
         \\exec {s}{s} "$f"
     ;
-    run.start(std.fmt.allocPrint(a, cmd, .{ run.quote(a, with), run.quote(a, x.id), if (x.term) "${TERMINAL:-x-terminal-emulator} -e " else "", x.exec }) catch return, x.name);
+    run.startOn(std.fmt.allocPrint(a, cmd, .{ run.quote(a, with), run.quote(a, x.id), if (x.term) "${TERMINAL:-x-terminal-emulator} -e " else "", x.exec }) catch return, x.name, x.strong);
 }
 /// What a program offers besides opening, such as a private window. The
 /// memory is the menu's own.
-pub const Extra = struct { name: []const u8, exec: []const u8 };
+pub const Extra = struct {
+    name: []const u8,
+    exec: []const u8,
+    strong: bool = false,
+    pub fn open(e: Extra) void {
+        var ar = std.heap.ArenaAllocator.init(gpa);
+        defer ar.deinit();
+        run.spawn(if (e.strong) common.gpu.on(ar.allocator(), e.exec) else e.exec);
+    }
+};
 pub fn extras(a: std.mem.Allocator, t: []const u8) []Extra {
     var o: std.ArrayList(Extra) = .empty;
     var names: []const u8 = "";
@@ -284,9 +293,11 @@ pub fn extras(a: std.mem.Allocator, t: []const u8) []Extra {
         if (std.mem.eql(u8, kv.key, "Name")) e.name = kv.value;
         if (std.mem.eql(u8, kv.key, "Exec")) e.exec = apps.clean(a, kv.value);
     }
+    const strong = if (apps.parse(a, "", t)) |x| x.strong else false;
     var n: usize = 0;
     for (o.items) |e| if (e.name.len > 0 and e.exec.len > 0 and n < 10) {
         o.items[n] = e;
+        o.items[n].strong = strong;
         n += 1;
     };
     return o.items[0..n];
@@ -298,6 +309,8 @@ test extras {
     try std.testing.expectEqual(@as(usize, 1), l.len);
     try std.testing.expectEqualStrings("New window", l[0].name);
     try std.testing.expectEqualStrings("b --new", l[0].exec);
+    try std.testing.expect(!l[0].strong);
+    try std.testing.expect(extras(ar.allocator(), "[Desktop Entry]\nName=B\nExec=b\nPrefersNonDefaultGPU=true\nActions=new;\n[Desktop Action new]\nName=New\nExec=b --new\n")[0].strong);
 }
 
 // The trash

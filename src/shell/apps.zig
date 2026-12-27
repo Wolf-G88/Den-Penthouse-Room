@@ -4,7 +4,9 @@ const common = @import("common");
 const look = @import("look.zig");
 const gpa = std.heap.c_allocator;
 
-pub const App = struct { id: []const u8, name: []const u8, generic: []const u8, words: []const u8, exec: []const u8, icon: []const u8, term: bool, cats: []const u8, wm: []const u8, file: []const u8 = "", uses: u32 = 0 };
+pub const App = struct { id: []const u8, name: []const u8, generic: []const u8, words: []const u8, exec: []const u8, icon: []const u8, term: bool, cats: []const u8, wm: []const u8, file: []const u8 = "", uses: u32 = 0,
+    /// It asks for the stronger graphics card.
+    strong: bool = false };
 pub var list: std.ArrayList(App) = .empty;
 var arena: std.heap.ArenaAllocator = .init(gpa);
 var loaded = false;
@@ -94,6 +96,7 @@ pub fn parse(a: std.mem.Allocator, id: []const u8, t: []const u8) ?App {
         if (eql(u8, kv.key, "Icon")) x.icon = kv.value;
         if (eql(u8, kv.key, "Categories")) x.cats = kv.value;
         if (eql(u8, kv.key, "StartupWMClass")) x.wm = kv.value;
+        if ((eql(u8, kv.key, "PrefersNonDefaultGPU") or eql(u8, kv.key, "X-KDE-RunOnDiscreteGpu")) and eql(u8, kv.value, "true")) x.strong = true;
         if (eql(u8, kv.key, "Terminal")) x.term = eql(u8, kv.value, "true");
         if ((eql(u8, kv.key, "NoDisplay") or eql(u8, kv.key, "Hidden")) and eql(u8, kv.value, "true")) return null;
         if (eql(u8, kv.key, "Type") and !eql(u8, kv.value, "Application")) return null;
@@ -118,7 +121,44 @@ pub fn open(x: *App) void {
     var b: [16]u8 = undefined;
     common.conf.set("used.conf", x.id, std.fmt.bufPrint(&b, "{d}", .{x.uses}) catch "1") catch {};
     var cb: [4096]u8 = undefined;
-    @import("run.zig").start(if (x.term) common.conf.inTerminal(&cb, look.cfg.s.apps_terminal, x.exec) else x.exec, x.name);
+    @import("run.zig").startOn(if (x.term) common.conf.inTerminal(&cb, look.cfg.s.apps_terminal, x.exec) else x.exec, x.name, x.strong);
+}
+/// Whether the program a command starts asks for the stronger graphics card.
+/// An entry with exactly this command counts before one that has less.
+pub fn strong(cmd: []const u8) bool {
+    load();
+    return asks(list.items, cmd);
+}
+fn asks(l: []const App, cmd: []const u8) bool {
+    const bare = short(cmd);
+    for ([_]bool{ true, false }) |same| {
+        var any = false;
+        for (l) |x| {
+            const e = short(x.exec);
+            if (e.len == 0 or !std.mem.startsWith(u8, bare, e)) continue;
+            if (if (same) bare.len != e.len else bare.len == e.len or bare[e.len] != ' ') continue;
+            if (!x.strong) return false;
+            any = true;
+        }
+        if (any) return true;
+    }
+    return false;
+}
+fn short(cmd: []const u8) []const u8 {
+    return if (std.mem.startsWith(u8, cmd, "/usr/bin/")) cmd[9..] else cmd;
+}
+test asks {
+    var ar = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const l = [_]App{
+        parse(a, "steam", "[Desktop Entry]\nName=S\nExec=/usr/bin/steam %U\nPrefersNonDefaultGPU=true\n").?,
+        parse(a, "old", "[Desktop Entry]\nName=O\nExec=old\nX-KDE-RunOnDiscreteGpu=true\n").?,
+        parse(a, "game", "[Desktop Entry]\nName=G\nExec=steam steam://rungameid/1\n").?,
+        parse(a, "no", "[Desktop Entry]\nName=N\nExec=edit\nPrefersNonDefaultGPU=false\n[Desktop Action x]\nPrefersNonDefaultGPU=true\n").?,
+    };
+    for ([_][]const u8{ "steam", "/usr/bin/steam", "steam -silent", "old" }) |x| try std.testing.expect(asks(&l, x));
+    for ([_][]const u8{ "steam steam://rungameid/1", "steamer", "edit", "edit a", "" }) |x| try std.testing.expect(!asks(&l, x));
 }
 /// Finds the program a window belongs to.
 pub fn ofWindow(app: []const u8) ?*App {

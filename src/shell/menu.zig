@@ -276,7 +276,7 @@ fn start(i: usize) void {
 fn runIt() void {
     if (query.t.items.len == 0) return;
     pop.close();
-    run.start(query.t.items, "");
+    run.startOn(query.t.items, "", apps.strong(query.t.items));
 }
 var menu_app: usize = 0;
 fn appMenu(s: *Surf, i: usize) void {
@@ -303,7 +303,7 @@ fn toDesktop(_: usize) void {
     defer ar.deinit();
     const al = ar.allocator();
     const p = std.fmt.allocPrint(al, "{s}/{s}.desktop", .{ desk.userDir("DESKTOP"), a.id }) catch return;
-    const t = std.fmt.allocPrint(al, "[Desktop Entry]\nType=Application\nName={s}\nExec={s}\nIcon={s}\nTerminal={s}\n", .{ a.name, a.exec, a.icon, if (a.term) "true" else "false" }) catch return;
+    const t = std.fmt.allocPrint(al, "[Desktop Entry]\nType=Application\nName={s}\nExec={s}\nIcon={s}\nTerminal={s}\n{s}", .{ a.name, a.exec, a.icon, if (a.term) "true" else "false", if (a.strong) "PrefersNonDefaultGPU=true\n" else "" }) catch return;
     std.fs.cwd().makePath(desk.userDir("DESKTOP")) catch {};
     const f = std.fs.cwd().createFile(p, .{ .exclusive = true, .mode = 0o755 }) catch return;
     defer f.close();

@@ -380,7 +380,7 @@ fn dropOn(t: *Thing) void {
     var cmd: std.ArrayList(u8) = .empty;
     cmd.appendSlice(a, t.exec) catch return;
     for (l) |p| cmd.print(a, " {s}", .{run.quote(a, p)}) catch return;
-    run.start(cmd.items, t.name);
+    run.startOn(cmd.items, t.name, strong(t));
 }
 /// The mouse took an icon over a window: from here on it is files that are
 /// dragged, for the program in there.
@@ -883,7 +883,7 @@ fn leaveThing(s: *Surf) void {
     aim(null);
 }
 fn open(t: *Thing) void {
-    if (t.exec.len > 0) return run.start(t.exec, t.name);
+    if (t.exec.len > 0) return run.startOn(t.exec, t.name, strong(t));
     if (t.dir) return openDir(t.path);
     var ar = std.heap.ArenaAllocator.init(gpa);
     defer ar.deinit();
@@ -972,7 +972,18 @@ fn menuOpen(_: usize) void {
 }
 var offers: []files.Extra = &.{};
 fn menuExtra(i: usize) void {
-    if (i < offers.len) run.spawn(offers[i].exec);
+    if (i < offers.len) offers[i].open();
+}
+/// An icon says for itself whether it asks for the stronger graphics card. One
+/// put here by an older version does not, so there the installed program does.
+fn strong(t: *Thing) bool {
+    var ar = std.heap.ArenaAllocator.init(gpa);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const x = apps.parse(a, "", std.fs.cwd().readFileAlloc(a, t.path, 256 << 10) catch return false) orelse return false;
+    if (x.strong) return true;
+    const own = menuApp(t) orelse return false;
+    return own.strong and std.mem.eql(u8, own.id, std.fs.path.stem(t.path)) and std.mem.eql(u8, own.exec, t.exec);
 }
 /// The installed program that an icon on the desktop starts.
 fn menuApp(t: *Thing) ?*apps.App {
