@@ -1,3 +1,12 @@
+den-penthouse-room (0.1.24) unstable; urgency=low
+
+  * The power button, the sleep button and the lid also work on systems that
+    have a /run/systemd/seats folder but no logind, such as ZigOS.
+  * On ZigOS, Files opens Den Penthouse, and programs that had no icon get one.
+  * The list of what building needs names xwayland too.
+
+ -- Wolf Tech <Wolf-G88@users.noreply.github.com>  Mon, 28 Dec 2026 17:10:00 -0600
+
 den-penthouse-room (0.1.23) unstable; urgency=low
 
   * Room also runs on systems without systemd, such as ZigOS: restart, shut

@@ -12,9 +12,20 @@ const lock = @import("lock.zig");
 pub const What = enum { restart, @"shut-down", sleep, hibernate };
 
 /// Nothing like logind is there: buttons, the lid and locking before sleep
-/// are up to us alone.
+/// are up to us alone. Its folders say nothing: a system without it may make
+/// them for other programs, as ZigOS does. Looked up once.
 pub fn alone() bool {
-    return !common.have.file("/run/systemd/system") and !common.have.file("/run/systemd/seats");
+    if (known == null) known = !common.have.file("/run/systemd/system") and !common.have.program("loginctl") and !answers();
+    return known.?;
+}
+var known: ?bool = null;
+fn answers() bool {
+    var bus = common.dbus.Bus.system() catch return false;
+    defer {
+        std.posix.close(bus.fd);
+        bus.in.deinit(S.gpa);
+    }
+    return bus.hasOwner("org.freedesktop.login1");
 }
 
 const Way = union(enum) { own: []const u8, tool: []const u8, kernel, none };

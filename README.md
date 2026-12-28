@@ -4,7 +4,7 @@ A lean desktop for Linux by Wolf Tech, written in Zig. It is made to stand in
 for KDE Plasma: panel, start menu, widgets, notifications, settings, sound,
 network, screens. It starts nothing you did not ask for.
 
-This is version 0.1.23. It is young: please keep your present desktop installed
+This is version 0.1.24. It is young: please keep your present desktop installed
 while you try it. [What each version changed](pkg/changelog).
 
 ## Install
@@ -264,7 +264,7 @@ Needs Zig 0.15.2 and, on Debian or Ubuntu:
       libxkbcommon-dev libpixman-1-dev libegl-dev libgles-dev libgbm-dev \
       libudev-dev libseat-dev libinput-dev hwdata libexpat1-dev libffi-dev libxml2-dev \
       libxcb1-dev libxcb-composite0-dev libxcb-ewmh-dev libxcb-icccm4-dev \
-      libxcb-render0-dev libxcb-res0-dev libxcb-xfixes0-dev wayland-protocols
+      libxcb-render0-dev libxcb-res0-dev libxcb-xfixes0-dev wayland-protocols xwayland
     zig build            # zig-out/bin
     zig build test
     pkg/make.sh          # dist/*.deb
