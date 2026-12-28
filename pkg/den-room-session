@@ -3,6 +3,7 @@
 # If the window manager itself fails it is started again, then in safe mode
 # (built-in settings, no graphics card), and if nothing helps you are back at
 # the login screen, where any other desktop can still be chosen.
+# Ends with 0 after logging out and with 1 when it gave up.
 if [ -z "$DBUS_SESSION_BUS_ADDRESS" ] && [ ! -S "$XDG_RUNTIME_DIR/bus" ]; then
     exec dbus-run-session -- "$0" "$@"
 fi
@@ -30,6 +31,7 @@ levels=$!
 
 fails=0
 safe=
+end=0
 while :; do
     began=$(date +%s)
     echo "$(date): starting $safe" >>"$log"
@@ -41,7 +43,8 @@ while :; do
     [ $(($(date +%s) - began)) -lt 60 ] || fails=0
     fails=$((fails + 1))
     [ $fails -lt 2 ] || safe=--safe
-    [ $fails -lt 5 ] || break
+    # Not a logout: whoever started this can offer another desktop.
+    [ $fails -lt 5 ] || { end=1; break; }
     sleep 0.3
 done
 kill $levels 2>/dev/null
@@ -51,4 +54,4 @@ if command -v systemctl >/dev/null; then
     # These hold on to the screen that just went away.
     systemctl --user stop xdg-desktop-portal.service xdg-desktop-portal-gtk.service xdg-desktop-portal-wlr.service 2>/dev/null
 fi
-exit 0
+exit $end

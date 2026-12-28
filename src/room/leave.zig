@@ -73,7 +73,7 @@ fn go() void {
     ipc.tell("do leaving stay");
     switch (w) {
         .logout => main.quit(),
-        .restart => S.spawn("den-room-levels save; systemctl reboot"),
-        .@"shut-down" => S.spawn("den-room-levels save; systemctl poweroff"),
+        .restart => @import("machine.zig").do(.restart),
+        .@"shut-down" => @import("machine.zig").do(.@"shut-down"),
     }
 }

@@ -47,6 +47,7 @@ pub fn main() !u8 {
             return 0;
         }
         if (std.mem.eql(u8, a, "check")) return check();
+        if (std.mem.eql(u8, a, "kernel") and args.len == 3) return @import("machine.zig").kernel(args[2]);
         if (std.mem.eql(u8, a, "--version")) {
             try out.writeAll("den-room " ++ @import("options").version ++ "\n");
             return 0;
@@ -100,6 +101,15 @@ fn onLog(level: c.enum_wlr_log_importance, fmt: [*c]const u8, args: @typeInfo(@t
     if (n > 0) std.log.warn("{s}", .{b[0..@min(b.len - 1, @as(usize, @intCast(n)))]});
 }
 
+fn graphics() !void {
+    const r = c.wlr_renderer_autocreate(S.backend) orelse return error.NoRenderer;
+    S.allocator = c.wlr_allocator_autocreate(S.backend, r) orelse {
+        c.wlr_renderer_destroy(r);
+        return error.NoAllocator;
+    };
+    S.renderer = r;
+}
+
 fn start() !void {
     const t0 = std.time.milliTimestamp();
     c.wlr_log_init(c.WLR_ERROR, onLog);
@@ -114,9 +124,18 @@ fn start() !void {
     S.display = c.wl_display_create() orelse return error.NoDisplay;
     S.loop = c.wl_display_get_event_loop(S.display).?;
     S.backend = c.wlr_backend_autocreate(S.loop, @ptrCast(&S.session)) orelse return fail("The screen could not be opened. Start this from the login screen.");
-    S.renderer = c.wlr_renderer_autocreate(S.backend) orelse return fail("The graphics driver did not start.");
+    graphics() catch |e| {
+        // Old cards: draw without them, but with the user's settings. A choice
+        // made from outside is not overruled.
+        if (std.c.getenv("WLR_RENDERER") != null) return fail(if (e == error.NoRenderer) "The graphics driver did not start." else "The graphics driver has no memory for us.");
+        std.log.warn("the graphics driver did not start; drawing without it", .{});
+        _ = setenv("WLR_RENDERER", "pixman", 1);
+        const again = graphics();
+        // Only meant for us, not for programs started from here.
+        _ = c.unsetenv("WLR_RENDERER");
+        again catch return fail("The screen can't be drawn, not even without the graphics driver.");
+    };
     hook(&links, "lost", &S.renderer.events.lost, onLost);
-    S.allocator = c.wlr_allocator_autocreate(S.backend, S.renderer) orelse return fail("The graphics driver has no memory for us.");
 
     _ = c.wlr_renderer_init_wl_shm(S.renderer, S.display);
     var dmabuf: ?*c.wlr_linux_dmabuf_v1 = null;

@@ -1,0 +1,60 @@
+#!/bin/sh
+# Lets Den Penthouse Room use ZigOS's own Wi-Fi command. Named in
+# defaults.conf as system.wifi; README, "Wi-Fi without NetworkManager", says
+# what Room expects from it.
+tab=$(printf '\t')
+known=${XDG_RUNTIME_DIR:-/run}/den-room-wifi-known
+net=${DEN_ROOM_SYS:-/sys}/class
+
+adapter() { for d in "$net"/net/*/phy80211 "$net"/net/*/wireless; do [ ! -e "$d" ] || return 0; done; return 1; }
+# The switches of all Wi-Fi adapters.
+switches() { for r in "$net"/rfkill/*; do [ "$(cat "$r/type" 2>/dev/null)" != wlan ] || echo "$r/soft"; done; }
+turn() { for f in $(switches); do echo "$1" >"$f" || exit 1; done; }
+
+case $1 in
+status)
+    adapter || { echo none; exit 0; }
+    for f in $(switches); do [ "$(cat "$f")" != 1 ] || { echo off; exit 0; }; done
+    echo on
+    ;;
+on) turn 0 ;;
+off) turn 1 ;;
+scan) ;; # "list" looks around every time
+list)
+    all=$(wifi list) || exit 1
+    : >"$known"
+    printf '%s\n' "$all" | while IFS= read -r l; do
+        first=${l%%"$tab"*}
+        rest=${l#*"$tab"}
+        case $first in
+        connected)
+            printf '*\t0\topen\t%s\n' "$rest"
+            printf '%s\n' "$rest" >>"$known"
+            ;;
+        saved) printf '%s\n' "$rest" >>"$known" ;;
+        -[0-9]*)
+            # dBm: -50 and better is full, -100 is nothing.
+            n=${first%%.*}
+            n=$((2 * (n + 100)))
+            [ $n -le 100 ] || n=100
+            [ $n -ge 0 ] || n=0
+            lock=lock
+            [ "${rest%%"$tab"*}" != open ] || lock=open
+            printf -- '-\t%s\t%s\t%s\n' "$n" "$lock" "${rest#*"$tab"}"
+            ;;
+        esac
+    done
+    ;;
+known) grep -qxF -- "$2" "$known" 2>/dev/null && wifi join "$2" ;;
+connect)
+    IFS= read -r word || true
+    if [ -n "$word" ]; then wifi connect "$2" "$word"; else wifi connect "$2"; fi
+    case $? in
+    0) ;;
+    2) echo "Connected, but the network gave no address."; exit 1 ;;
+    *) echo "Could not connect. Please check the password."; exit 1 ;;
+    esac
+    ;;
+disconnect) wifi disconnect ;;
+*) exit 1 ;;
+esac

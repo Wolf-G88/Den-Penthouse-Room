@@ -229,7 +229,7 @@ fn readBright() void {
 fn putBright() void {
     // Never fully dark: the screen must stay readable.
     bright = std.math.clamp(bright, 0.02, 1);
-    cmd("busctl call org.freedesktop.login1 /org/freedesktop/login1/session/auto org.freedesktop.login1.Session SetBrightness ssu backlight '{s}' {d}", .{ bright_name[0..bright_len], @as(u32, @intFromFloat(bright * @as(f32, @floatFromInt(bright_max)))) });
+    cmd("{{ command -v busctl >/dev/null && busctl call org.freedesktop.login1 /org/freedesktop/login1/session/auto org.freedesktop.login1.Session SetBrightness ssu backlight '{0s}' {1d}; }} || echo {1d} >'/sys/class/backlight/{0s}/brightness'", .{ bright_name[0..bright_len], @as(u32, @intFromFloat(bright * @as(f32, @floatFromInt(bright_max)))) });
 }
 pub fn brightAct(how: []const u8) void {
     readBright();
@@ -246,10 +246,54 @@ const get_net =
     \\nmcli -t -f TYPE,STATE,CONNECTION dev | sed 's/^/D /'
     \\nmcli -t -f IN-USE,SIGNAL,SECURITY,SSID dev wifi list --rescan no 2>/dev/null | sed 's/^/N /'
 ;
+/// The same through the system's own command: see "Wi-Fi without
+/// NetworkManager" in README.
+const get_own =
+    \\export LC_ALL=C
+    \\command -v {0s} >/dev/null || {{ echo X; exit; }}
+    \\case "$(timeout 5 {1s} status)" in
+    \\on*) echo "W enabled"; echo "D wifi:"; timeout 20 {1s} list | sed 's/^/L /';;
+    \\off*) echo "W disabled"; echo "D wifi:";;
+    \\esac
+    \\
+;
+fn wifi() []const u8 {
+    return look.cfg.s.system_wifi;
+}
+/// How it is, without the networks around, which can take seconds.
+const get_own_now =
+    \\export LC_ALL=C
+    \\command -v {0s} >/dev/null || {{ echo X; exit; }}
+    \\case "$(timeout 5 {1s} status)" in on*) echo "W enabled"; echo "D wifi:";; off*) echo "W disabled"; echo "D wifi:";; esac
+    \\
+;
+fn netScript(a: std.mem.Allocator, around: bool) []const u8 {
+    const w = wifi();
+    if (w.len == 0) return get_net;
+    const x = .{ w[0 .. std.mem.indexOfScalar(u8, w, ' ') orelse w.len], w };
+    return (if (around) std.fmt.allocPrint(a, get_own, x) else std.fmt.allocPrint(a, get_own_now, x)) catch get_net;
+}
 var no_nm = false;
 pub var wire: []const u8 = "";
 fn readNet() void {
-    run.ask(get_net, "", 0, onNet);
+    const a = arena.allocator();
+    if (wifi().len == 0) return run.ask(get_net, "", 0, onNet);
+    run.ask(netScript(a, false), "", 0, onOwn);
+}
+fn onOwn(t: []const u8, _: usize) void {
+    const old = nets;
+    onNet(t, 0);
+    nets = old;
+    if (!have_wifi or !wifi_on) return;
+    if (busy.len == 0) busy = "Searching...";
+    run.ask(netScript(arena.allocator(), true), "", 0, onAround);
+    redraw();
+}
+fn onAround(t: []const u8, _: usize) void {
+    if (std.mem.eql(u8, busy, "Searching...")) busy = "";
+    // Would move the line that was just clicked or gets a password.
+    if (asking != null or busy.len > 0) return;
+    onNet(t, 0);
 }
 fn onNet(t: []const u8, _: usize) void {
     const a = arena.allocator();
@@ -284,6 +328,16 @@ fn onNet(t: []const u8, _: usize) void {
                 };
                 o.append(a, .{ .a = name, .on = on, .n = sig, .lock = sec.len > 0 }) catch {};
             },
+            'L' => {
+                const r = ownRow(a, v) orelse continue;
+                for (o.items) |*x| if (std.mem.eql(u8, x.a, r.a)) {
+                    x.on = x.on or r.on;
+                    x.n = @max(x.n, r.n);
+                    x.lock = x.lock or r.lock;
+                    continue :outer;
+                };
+                o.append(a, r) catch {};
+            },
             else => {},
         }
     }
@@ -294,7 +348,26 @@ fn onNet(t: []const u8, _: usize) void {
     }.lt);
     nets = o.items;
     readLink();
+    if (wifi().len > 0 and link == .wired) wire = "Wired network";
     redraw();
+}
+/// "*", signal, "lock" or "open", name; with tabs between.
+fn ownRow(a: std.mem.Allocator, l: []const u8) ?Row {
+    var f = std.mem.splitScalar(u8, l, '\t');
+    const on = std.mem.eql(u8, f.first(), "*");
+    const sig = std.fmt.parseInt(i32, f.next() orelse return null, 10) catch 0;
+    const locked = std.mem.eql(u8, f.next() orelse return null, "lock");
+    const name = f.rest();
+    if (name.len == 0) return null;
+    return .{ .a = a.dupe(u8, name) catch return null, .on = on, .n = std.math.clamp(sig, 0, 100), .lock = locked };
+}
+test "networks from the system's own command" {
+    var ar = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer ar.deinit();
+    const r = ownRow(ar.allocator(), "*\t70\tlock\tHome: 5 GHz").?;
+    try std.testing.expect(r.on and r.lock and r.n == 70);
+    try std.testing.expectEqualStrings("Home: 5 GHz", r.a);
+    try std.testing.expect(ownRow(ar.allocator(), "nonsense") == null);
 }
 const get_bt =
     \\command -v bluetoothctl >/dev/null || exit
@@ -385,7 +458,7 @@ const then_sound = get_sound ++ get_sinks ++
     \\for h in pavucontrol pavucontrol-qt; do command -v $h && exit; done
     \\command -v kcmshell6 >/dev/null && echo "kcmshell6 kcm_pulseaudio"
 ;
-const then_net = get_net ++
+const then_net =
     \\
     \\echo ==
     \\if command -v bluetoothctl >/dev/null; then
@@ -409,7 +482,7 @@ pub fn readFor(k: Kind, f: *const fn () void) void {
     show = f;
     switch (k) {
         .sound => run.ask(then_sound, "", turn, onSoundFor),
-        .network => run.ask(then_net, "", turn, onNetFor),
+        .network => run.ask(std.mem.concat(arena.allocator(), u8, &.{ netScript(arena.allocator(), false), then_net }) catch return, "", turn, onNetFor),
         .power => {
             sys.slow();
             readBright();
@@ -457,6 +530,7 @@ fn onNetFor(t: []const u8, n: usize) void {
     onBt(it.next() orelse "", 0);
     address = word(it.next());
     helper = word(it.next());
+    if (look.cfg.s.system_network.len > 0) helper = look.cfg.s.system_network;
     finish();
 }
 fn onPowerFor(t: []const u8, n: usize) void {
@@ -504,7 +578,9 @@ pub fn setProfile(i: usize) void {
 }
 pub const profiles = [_][2][]const u8{ .{ "power-saver", "Saver" }, .{ "balanced", "Balanced" }, .{ "performance", "Fast" } };
 pub fn flipWifi(_: usize) void {
-    job("One moment...", "", "nmcli radio wifi {s}; sleep 2", .{if (wifi_on) "off" else "on"});
+    const to = if (wifi_on) "off" else "on";
+    if (wifi().len > 0) return ownJob("One moment...", "", 20, to);
+    job("One moment...", "", "nmcli radio wifi {s}; sleep 2", .{to});
 }
 pub fn flipBt(_: usize) void {
     job("One moment...", "", "bluetoothctl power {s}; sleep 1", .{if (bt_on) "off" else "on"});
@@ -512,9 +588,15 @@ pub fn flipBt(_: usize) void {
 /// Everything that sends, off or on again.
 pub fn flight(_: usize) void {
     const to = if (wifi_on or bt_on) "off" else "on";
+    if (wifi().len > 0) return job("One moment...", "", "{s} {s}; bluetoothctl power {s}; sleep 2", .{ wifi(), to, to });
     job("One moment...", "", "nmcli radio wifi {s}; bluetoothctl power {s}; sleep 2", .{ to, to });
 }
+/// Has the system's own command do something and shows what went wrong.
+fn ownJob(what: []const u8, input: []const u8, secs: u32, words: []const u8) void {
+    job(what, input, "export LC_ALL=C; o=$(timeout {d} {s} {s} 2>&1) || echo \"Error: ${{o:-no answer}}\"", .{ secs, wifi(), words });
+}
 pub fn dropNet(i: usize) void {
+    if (wifi().len > 0) return ownJob("Disconnecting...", "", 20, "disconnect");
     if (i < nets.len) job("Disconnecting...", "", "LC_ALL=C nmcli con down id {s} 2>&1", .{run.quote(arena.allocator(), nets[i].a)});
 }
 pub fn dropDev(i: usize) void {
@@ -633,7 +715,11 @@ fn draw(s: *Surf, p: *Paint) void {
             const have = if (wf) have_wifi else have_bt;
             const on = if (wf) wifi_on else bt_on;
             if (!have) {
-                _ = p.text(.{ .x = 20, .y = y, .w = s.w - 40, .h = 40 }, if (wf) (if (no_nm) "NetworkManager is not installed" else "There is no Wi-Fi adapter") else "There is no Bluetooth adapter", look.font(), th.dim, .{});
+                _ = p.text(.{ .x = 20, .y = y, .w = s.w - 40, .h = 40 }, if (wf) (if (no_nm) (if (wifi().len > 0) "The command for Wi-Fi was not found" else "NetworkManager is not installed") else "There is no Wi-Fi adapter") else "There is no Bluetooth adapter", look.font(), th.dim, .{});
+                if (wf and look.cfg.s.system_network.len > 0) {
+                    const r: gfx.Rect = .{ .x = 16, .y = y + 46, .w = 200, .h = 32 };
+                    look.button(p, r, "Open network settings", .main, s.hit(r, 17, 0));
+                }
                 return;
             }
             const sw: gfx.Rect = .{ .x = 16, .y = y, .w = 120, .h = 30 };
@@ -745,7 +831,7 @@ fn join(i: usize) void {
     if (i >= nets.len) return;
     const q = run.quote(arena.allocator(), nets[i].a);
     pass.append(gpa, '\n') catch {};
-    job("Connecting...", pass.items, "export LC_ALL=C; nmcli --ask dev wifi connect {s} 2>&1", .{q});
+    if (wifi().len > 0) ownJob("Connecting...", pass.items, 60, std.mem.concat(arena.allocator(), u8, &.{ "connect ", q }) catch return) else job("Connecting...", pass.items, "export LC_ALL=C; nmcli --ask dev wifi connect {s} 2>&1", .{q});
     @memset(pass.items, 0);
     pass.clearRetainingCapacity();
     asking = null;
@@ -781,20 +867,25 @@ fn act(s: *Surf, id: u32, arg: usize, _: u32) void {
         10 => tab = .wifi,
         11 => tab = .bluetooth,
         12 => if (tab == .wifi) flipWifi(0) else flipBt(0),
-        13 => if (tab == .wifi) job("Searching...", "", "nmcli dev wifi list --rescan yes >/dev/null", .{}) else job("Searching for 8 seconds...", "", "bluetoothctl --timeout 8 scan on >/dev/null", .{}),
+        13 => if (tab == .wifi and wifi().len > 0) ownJob("Searching...", "", 30, "scan") else if (tab == .wifi) job("Searching...", "", "nmcli dev wifi list --rescan yes >/dev/null", .{}) else job("Searching for 8 seconds...", "", "bluetoothctl --timeout 8 scan on >/dev/null", .{}),
         14 => if (arg < nets.len) {
             const q = run.quote(a, nets[arg].a);
             if (nets[arg].on) return dropNet(arg);
             pass.clearRetainingCapacity();
             busy = "Connecting...";
             var b: [600]u8 = undefined;
-            run.ask(std.fmt.bufPrint(&b, "nmcli con up id {s} >/dev/null 2>&1 && echo ok", .{q}) catch return, "", arg, onKnown);
+            const line = if (wifi().len > 0) std.fmt.bufPrint(&b, "timeout 60 {s} known {s} >/dev/null 2>&1 && echo ok", .{ wifi(), q }) else std.fmt.bufPrint(&b, "nmcli con up id {s} >/dev/null 2>&1 && echo ok", .{q});
+            run.ask(line catch return, "", arg, onKnown);
         },
         15 => if (arg < devs.len) {
             const m = devs[arg].b;
             if (devs[arg].on) dropDev(arg) else if (devs[arg].lock) job("Pairing...", "yes\n", "bluetoothctl --timeout 25 pair {s} >/dev/null; bluetoothctl trust {s} >/dev/null; bluetoothctl connect {s}", .{ m, m, m }) else job("Connecting...", "", "bluetoothctl connect {s}", .{m});
         },
         16 => join(arg),
+        17 => {
+            pop.close();
+            return run.start(look.cfg.s.system_network, "");
+        },
         21 => setProfile(arg),
         22 => room.send("do night", .{}),
         23 => return @import("power.zig").open(),

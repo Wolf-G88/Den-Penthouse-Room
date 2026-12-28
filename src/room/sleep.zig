@@ -15,6 +15,8 @@ const face = "org.freedesktop.login1.Manager";
 const place = "/org/freedesktop/login1";
 
 pub fn init() void {
+    // Then machine.zig locks first.
+    if (@import("machine.zig").alone()) return;
     connect() catch |e| std.log.warn("no lock before sleep: {s}", .{@errorName(e)});
 }
 fn connect() !void {

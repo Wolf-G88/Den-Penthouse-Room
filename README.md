@@ -4,7 +4,7 @@ A lean desktop for Linux by Wolf Tech, written in Zig. It is made to stand in
 for KDE Plasma: panel, start menu, widgets, notifications, settings, sound,
 network, screens. It starts nothing you did not ask for.
 
-This is version 0.1.22. It is young: please keep your present desktop installed
+This is version 0.1.23. It is young: please keep your present desktop installed
 while you try it. [What each version changed](pkg/changelog).
 
 ## Install
@@ -210,6 +210,42 @@ Where the windows are is said on the socket named by `$DEN_ROOM_SOCKET`. Write
 `FX FY FW FH` the window with its frame, both in the same units as `screen` lines.
 `FLAGS` ends with a dot: `f` focused, `m` minimized, `u` wants attention, `x`
 maximized, `a` always on top, `w` whole screen.
+
+## On systems without systemd, such as ZigOS
+
+Restart, shut down, sleep, brightness, the power button and the lid use systemd or
+elogind where they are. Without them Room does it itself, if it runs as root.
+
+A system can set defaults for everyone in `/usr/share/den-room/defaults.conf`, and
+whoever looks after a computer in `/etc/den-room/room.conf`. Both are written like
+`room.conf`, and the user's own lines win. `start` lines count only in the user's own
+file. These settings are meant for such systems:
+
+| Setting | |
+|---|---|
+| `system.restart`, `system.shut_down`, `system.sleep`, `system.hibernate` | Commands to use instead |
+| `system.wifi` | A command for Wi-Fi, see below |
+| `system.network` | A program with the system's own network window |
+
+### Wi-Fi without NetworkManager
+
+Room runs the command in `system.wifi` with one of these words. Anything but 0 at the
+end means it did not work, and the last line it printed is shown.
+
+| Word | What it does |
+|---|---|
+| `status` | Prints `on`, `off`, or `none` without an adapter. Quick |
+| `list` | One line per network: `*` if connected or `-`, signal in percent, `lock` or `open`, name; tabs between |
+| `scan` | Looks for networks again |
+| `known NAME` | Connects with a saved password; fails at once if there is none |
+| `connect NAME` | Connects and saves; the password is the first line it reads, empty for none |
+| `disconnect`, `on`, `off` | |
+
+`pkg/zigos` has such a command for ZigOS, its defaults, and `install.sh`, which puts a
+built Room into the folder ZigOS makes its image from.
+
+`den-room-session` ends with 0 after logging out and with 1 when it gave up after five
+crashes, so that whatever started it can offer another desktop.
 
 ## If something goes wrong
 

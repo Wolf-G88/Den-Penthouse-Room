@@ -126,6 +126,15 @@ pub const Settings = struct {
     zoom_size: i32 = 200,
     /// Shift, Ctrl, Alt and the Windows key wait for the next key.
     keyboard_sticky: bool = false,
+    /// For systems that do these in a way of their own; empty for the usual.
+    system_restart: []const u8 = "",
+    system_shut_down: []const u8 = "",
+    system_sleep: []const u8 = "",
+    system_hibernate: []const u8 = "",
+    /// A command that speaks for the system's Wi-Fi, see README.
+    system_wifi: []const u8 = "",
+    /// The system's own window for networks.
+    system_network: []const u8 = "",
 
     /// The full name of the picture behind the lock, if it is there.
     pub fn lockPicture(s: *const Settings, a: std.mem.Allocator) ?[]const u8 {
@@ -229,6 +238,12 @@ fn apply(comptime name: []const u8, slot: anytype, v: []const u8) bool {
 
 pub fn parse(text: []const u8) Config {
     var c: Config = .{ .arena = .init(gpa) };
+    add(&c, text, "room.conf", true);
+    return c;
+}
+/// Lines of a further file; they win over what is there. Programs to start are
+/// only taken from the user's own.
+fn add(c: *Config, text: []const u8, file: []const u8, own: bool) void {
     const a = c.arena.allocator();
     var it = std.mem.splitScalar(u8, text, '\n');
     var n: usize = 0;
@@ -241,7 +256,7 @@ pub fn parse(text: []const u8) Config {
             continue;
         }
         if (std.mem.eql(u8, l.key, "start")) {
-            if (v.len > 0) c.start.append(a, v) catch {};
+            if (own and v.len > 0) c.start.append(a, v) catch {};
             continue;
         }
         const ok = found: {
@@ -250,9 +265,8 @@ pub fn parse(text: []const u8) Config {
             }
             break :found false;
         };
-        if (!ok) c.problems.append(a, std.fmt.allocPrint(a, "room.conf line {d}: \"{s}\" was skipped", .{ n, std.mem.trim(u8, raw, " \t\r") }) catch continue) catch {};
+        if (!ok) c.problems.append(a, std.fmt.allocPrint(a, "{s} line {d}: \"{s}\" was skipped", .{ file, n, std.mem.trim(u8, raw, " \t\r") }) catch continue) catch {};
     }
-    return c;
 }
 
 /// Path of a file in the settings folder. Caller owns it.
@@ -268,11 +282,23 @@ pub fn read(a: std.mem.Allocator, name: []const u8) ?[]u8 {
     return std.fs.cwd().readFileAlloc(a, p, 1 << 20) catch null;
 }
 
+/// What the system Room is part of sets for everyone, and after it whoever
+/// looks after this computer. Written like room.conf; neither has to exist.
+const shared = [_][]const u8{ "/usr/share/den-room/defaults.conf", "/etc/den-room/room.conf" };
+
 pub fn load() Config {
-    if (safe_mode) return parse("");
-    const t = read(gpa, "room.conf") orelse return parse("");
+    var c: Config = .{ .arena = .init(gpa) };
+    if (std.posix.getenv("DEN_ROOM_DEFAULTS")) |p| addFile(&c, p) else for (shared) |p| addFile(&c, p);
+    if (safe_mode) return c;
+    const t = read(gpa, "room.conf") orelse return c;
     defer gpa.free(t);
-    return parse(t);
+    add(&c, t, "room.conf", true);
+    return c;
+}
+fn addFile(c: *Config, p: []const u8) void {
+    const t = std.fs.cwd().readFileAlloc(gpa, p, 1 << 20) catch return;
+    defer gpa.free(t);
+    add(c, t, p, false);
 }
 /// Set by --safe: ignore the user's files, in case one of them is the trouble.
 pub var safe_mode = false;
@@ -382,6 +408,24 @@ test "good lines are used and bad ones are reported" {
     try t.expectEqualStrings("HDMI-A-1", c.screens.items[0][0]);
     try t.expectEqualStrings("foo --bar", c.start.items[0]);
 }
+test "the user's lines win over the system's" {
+    const t = std.testing;
+    var c: Config = .{ .arena = .init(gpa) };
+    defer c.deinit();
+    add(&c, "apps.terminal = theirs\napps.files = theirs\nstart = never\nbad\n", "/x", false);
+    add(&c, "apps.files = mine\nstart = mine\n", "room.conf", true);
+    try t.expectEqualStrings("theirs", c.s.apps_terminal);
+    try t.expectEqualStrings("mine", c.s.apps_files);
+    try t.expectEqual(@as(usize, 1), c.start.items.len);
+    try t.expectEqualStrings("/x line 4: \"bad\" was skipped", c.problems.items[0]);
+}
+test "folder commands fit where they are built" {
+    var b: [1024]u8 = undefined;
+    for ([_][]const u8{ "", "zfiles", "/usr/bin/a-rather-long-file-manager-name --new-window" }) |x| {
+        const r = filesCommand(&b, x, "\"$HOME\"");
+        try std.testing.expect(std.mem.startsWith(u8, r, "d="));
+    }
+}
 test "numbers stay within their limits" {
     var b: [32]u8 = undefined;
     try std.testing.expectEqualStrings("0", within(&b, "tray.icon_space", "-2"));
@@ -422,10 +466,11 @@ pub fn inTerminal(b: []u8, own: []const u8, cmd: []const u8) []const u8 {
 pub fn filesCommand(b: []u8, cmd: []const u8, dir: []const u8) []const u8 {
     const name = cmd[0 .. std.mem.indexOfScalar(u8, cmd, ' ') orelse cmd.len];
     return std.fmt.bufPrint(b,
-        \\d={s}
-        \\command -v {s} >/dev/null && exec {s} "$d"
+        \\d={2s}
+        \\case {0s} in zfiles|*/zfiles) [ "$d" != trash: ] || d="${{XDG_DATA_HOME:-$HOME/.local/share}}/Trash/files";; esac
+        \\command -v {0s} >/dev/null && exec {1s} "$d"
         \\[ "$d" = trash: ] && d=trash:///
         \\for f in nautilus dolphin thunar nemo pcmanfm-qt pcmanfm caja; do command -v $f >/dev/null && exec $f "$d"; done
         \\exec gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.Notify 'Den Penthouse Room' 'uint32 0' 'system-file-manager' 'No file manager is installed' 'Den Penthouse is made for this desktop: github.com/Wolf-G88/Den-Penthouse. Any other one works too, and can be chosen in Settings, Default programs.' '@as []' '@a{{sv}} {{}}' 'int32 0'
-    , .{ dir, if (name.len > 0) name else "penthouse", if (cmd.len > 0) cmd else "penthouse" }) catch cmd;
+    , .{ if (name.len > 0) name else "penthouse", if (cmd.len > 0) cmd else "penthouse", dir }) catch cmd;
 }

@@ -1,3 +1,22 @@
+den-penthouse-room (0.1.23) unstable; urgency=low
+
+  * Room also runs on systems without systemd, such as ZigOS: restart, shut
+    down, sleep, brightness, the power button and the lid work there too.
+    Nothing changes where systemd is.
+  * A system can bring its own settings for everyone in
+    /usr/share/den-room/defaults.conf or /etc/den-room/room.conf, among them
+    commands for power (system.restart, system.shut_down, system.sleep) and for
+    Wi-Fi without NetworkManager (system.wifi). Your own room.conf wins.
+  * If the graphics driver can't start, Room draws without it and keeps your
+    settings. Before, it started in safe mode without them.
+  * Room says so itself when the screen can't be locked. Where it runs as root
+    and root has no password, it never locks, since nothing could unlock it.
+  * den-room-session ends with 1 when it gives up after crashes, and with 0
+    after logging out. New actions for shortcuts: sleep and hibernate.
+  * pkg/files.sh and pkg/zigos put Room into a system without packages.
+
+ -- Wolf Tech <Wolf-G88@users.noreply.github.com>  Mon, 28 Dec 2026 14:30:00 -0600
+
 den-penthouse-room (0.1.22) unstable; urgency=low
 
   * On a PC with two graphics cards, programs whose start entry asks for the

@@ -48,7 +48,7 @@ pub fn go(i: usize) void {
     pop.close();
     switch (i) {
         0 => room.send("do lock", .{}),
-        1 => run.spawn("systemctl suspend"),
+        1 => room.send("do sleep", .{}),
         2 => room.send("do logout", .{}),
         3 => room.send("do restart", .{}),
         else => room.send("do shut-down", .{}),

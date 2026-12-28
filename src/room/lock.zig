@@ -7,6 +7,7 @@ const c = C.c;
 const hook = C.hook;
 const S = @import("server.zig");
 const input = @import("input.zig");
+const ipc = @import("ipc.zig");
 const gpa = S.gpa;
 
 const zl = std.mem.zeroes(c.wl_listener);
@@ -38,11 +39,42 @@ pub fn init() void {
 }
 pub fn ask() void {
     if (S.locked) return;
-    const cmd = S.cfg.s.apps_lock;
-    const first = cmd[0 .. std.mem.indexOfScalar(u8, cmd, ' ') orelse cmd.len];
-    var b: [4000]u8 = undefined;
+    if (!opens()) return ipc.tell("do notice The screen was not locked|This account has no password, so nothing could open the lock again.");
+    if (!ready()) return ipc.tell("do notice The screen was not locked|No lock program is installed. Install swaylock, or choose another one in Settings, Other programs.");
     var w: [3000]u8 = undefined;
-    S.spawn(std.fmt.bufPrint(&b, "command -v {s} >/dev/null && {{ {s} }}; exec notify-send 'The screen was not locked' 'No lock program is installed. Install swaylock.'", .{ first, worded(&w) }) catch return);
+    S.spawn(worded(&w));
+}
+/// Whether the program that locks is installed.
+pub fn ready() bool {
+    return opens() and @import("common").have.program(S.cfg.s.apps_lock);
+}
+/// Nobody may be locked out: where the desktop runs as root, as on ZigOS,
+/// root may have no password that a lock could ask for. Others can't look
+/// that up, and got in with a password or have one.
+fn opens() bool {
+    if (std.os.linux.geteuid() != 0) return true;
+    const t = std.fs.cwd().readFileAlloc(gpa, "/etc/shadow", 1 << 20) catch return false;
+    defer {
+        std.crypto.secureZero(u8, t);
+        gpa.free(t);
+    }
+    return hasPassword(t);
+}
+fn hasPassword(shadow: []const u8) bool {
+    var it = std.mem.splitScalar(u8, shadow, '\n');
+    while (it.next()) |l| if (std.mem.startsWith(u8, l, "root:")) {
+        const hash = std.mem.sliceTo(l[5..], ':');
+        return hash.len > 0 and hash[0] != '!' and hash[0] != '*';
+    };
+    return false;
+}
+test "only a password that works lets the screen lock" {
+    const ok = std.testing.expect;
+    try ok(hasPassword("a:x:1\nroot:$y$j9T$abc:19000::\n"));
+    try ok(!hasPassword("root:!:19000::\n"));
+    try ok(!hasPassword("root:*:19000::\n"));
+    try ok(!hasPassword("root::19000::\n"));
+    try ok(!hasPassword(""));
 }
 /// The lock command. The one Room comes with also shows its ring all the time
 /// and what to do below it. Without that picture it locks all the same.
@@ -97,7 +129,7 @@ fn retry(_: ?*anyopaque) callconv(.c) c_int {
 }
 fn onNew(_: *@TypeOf(links), d: ?*anyopaque) void {
     const k: *c.wlr_session_lock_v1 = @ptrCast(@alignCast(d));
-    if (cur != null) return c.wlr_session_lock_v1_destroy(k);
+    if (cur != null or !opens()) return c.wlr_session_lock_v1_destroy(k);
     cur = k;
     hook(&links, "surface", &k.events.new_surface, onSurface);
     hook(&links, "unlock", &k.events.unlock, onUnlock);

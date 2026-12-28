@@ -76,7 +76,7 @@ pub fn tryRun(line: []const u8) bool {
         S.spawnOwn(cmd);
         return true;
     }
-    const act = std.meta.stringToEnum(enum { files, terminal, tasks, close, minimize, maximize, fullscreen, snap, desktop, send, overview, @"switch", @"switch-back", @"show-desktop", night, @"screens-off", lock, @"restart-shell", reload, logout, @"focus-next", menu, settings, screenshot, clipboard, volume, microphone, brightness, media, power, @"window-menu", @"resize-widget", restart, @"shut-down", stay, @"leave-anyway", saver, launch, layout, @"try-screen", @"keep-screen", @"undo-screen", @"catch-keys", magnify, sticky, @"settings-page" }, verb) orelse return false;
+    const act = std.meta.stringToEnum(enum { files, terminal, tasks, close, minimize, maximize, fullscreen, snap, desktop, send, overview, @"switch", @"switch-back", @"show-desktop", night, @"screens-off", lock, @"restart-shell", reload, logout, @"focus-next", menu, settings, screenshot, clipboard, volume, microphone, brightness, media, power, @"window-menu", @"resize-widget", restart, @"shut-down", stay, @"leave-anyway", saver, launch, layout, @"try-screen", @"keep-screen", @"undo-screen", @"catch-keys", magnify, sticky, @"settings-page", sleep, hibernate }, verb) orelse return false;
     if (overview.active()) switch (act) {
         .overview, .@"switch", .@"switch-back" => {},
         else => overview.close(),
@@ -134,6 +134,8 @@ pub fn tryRun(line: []const u8) bool {
         .logout => leave.ask(.logout),
         .restart => leave.ask(.restart),
         .@"shut-down" => leave.ask(.@"shut-down"),
+        .sleep => @import("machine.zig").do(.sleep),
+        .hibernate => @import("machine.zig").do(.hibernate),
         .stay, .@"leave-anyway" => leave.answer(act == .@"leave-anyway"),
         .saver => input.saverOn(),
         .layout => input.nextLayout(arg),

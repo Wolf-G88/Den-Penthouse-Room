@@ -256,6 +256,10 @@ fn onDo(line: []const u8) void {
     if (eql(u8, verb, "icon-size")) desk.stepIcons(eql(u8, rest, "up"));
     if (eql(u8, verb, "power")) @import("power.zig").open();
     if (eql(u8, verb, "saver")) if (eql(u8, rest, "on")) @import("saver.zig").start() else @import("saver.zig").stop();
+    if (eql(u8, verb, "notice")) {
+        const cut = std.mem.indexOfScalar(u8, rest, '|') orelse rest.len;
+        notify.say("dialog-warning", rest[0..cut], rest[@min(rest.len, cut + 1)..], "");
+    }
     if (eql(u8, verb, "leaving")) card.leaving(rest);
     if (eql(u8, verb, "keep-screen")) card.screen(std.fmt.parseInt(i64, rest, 10) catch 0);
     if (eql(u8, verb, "hung")) card.stuck(std.fmt.parseInt(u32, rest, 10) catch return);

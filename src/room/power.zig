@@ -12,14 +12,22 @@ const output = @import("output.zig");
 const lock = @import("lock.zig");
 const ipc = @import("ipc.zig");
 const leave = @import("leave.zig");
+const machine = @import("machine.zig");
 
 var bus: ?dbus.Bus = null;
 var source: ?*c.wl_event_source = null;
 /// Held open, this keeps the system from acting too.
 var ours: i32 = -1;
+/// There is no logind to ask, so nobody else acts either.
+var alone = false;
+fn mine() bool {
+    return alone or ours >= 0;
+}
 
 pub fn init() void {
     timer = c.wl_event_loop_add_timer(S.loop, tick, null);
+    alone = machine.alone();
+    if (alone) return std.log.info("no logind here: the power button and the lid are up to Room", .{});
     claim() catch |e| std.log.warn("the power button and the lid stay with the system: {s}", .{@errorName(e)});
 }
 fn claim() !void {
@@ -64,7 +72,7 @@ pub fn key(sym: u32) bool {
     const power = sym == c.XKB_KEY_XF86PowerOff;
     if (!power and sym != c.XKB_KEY_XF86Sleep) return false;
     // The press that woke the computer is not meant to do anything else.
-    if (ours < 0 or now() - woke < 2000) return true;
+    if (!mine() or now() - woke < 2000) return true;
     const s = &S.cfg.s;
     const ac = common.supply.read().ac;
     do(if (power) (if (ac) s.power_button_ac else s.power_button_battery) else (if (ac) s.power_sleep_ac else s.power_sleep_battery));
@@ -75,8 +83,8 @@ fn do(p: Press) void {
         .nothing => {},
         .@"screen-off" => output.sleep(true),
         .lock => lock.ask(),
-        .sleep => S.spawn("systemctl suspend"),
-        .hibernate => S.spawn("systemctl hibernate || systemctl suspend"),
+        .sleep => machine.do(.sleep),
+        .hibernate => machine.do(.hibernate),
         .restart => leave.ask(.restart),
         .@"shut-down" => leave.ask(.@"shut-down"),
         // Behind the lock nobody would see the question.
@@ -98,7 +106,7 @@ pub fn inTheDark() bool {
 pub fn lid(shut: bool) void {
     if (shut == closed) return;
     closed = shut;
-    if (ours < 0) return;
+    if (!mine()) return;
     if (!shut) {
         _ = c.wl_event_source_timer_update(timer, 0);
         output.panels(true);
