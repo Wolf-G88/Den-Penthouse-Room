@@ -50,6 +50,13 @@ Provides:
   - den-room
   - den-room-shell
 Releases:
+- version: 0.1.23
+  type: stable
+  unix-timestamp: 1798416000
+  description:
+    C: >-
+      <p>Room also runs on systems without systemd, such as ZigOS, keeps your settings when the graphics driver can't start,
+      and says so when the screen can't be locked.</p>
 - version: 0.1.22
   type: stable
   unix-timestamp: 1798243200
